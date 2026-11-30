@@ -95,6 +95,7 @@ const OPERATION = {
   despesa_registrada: 'Despesa registrada', despesa_editada: 'Despesa editada', despesa_cancelada: 'Despesa cancelada',
   despesa_excluida: 'Despesa excluída',
   cliente_cadastrado: 'Cliente cadastrado', cliente_editado: 'Cliente editado', cliente_excluido: 'Cliente excluído',
+  monthly_goals_insert: 'Meta do mês cadastrada', monthly_goals_update: 'Meta do mês editada',
 };
 const opLabel = (op) => OPERATION[op] || (op?.startsWith('imei_status_') ? `IMEI → ${UNIT_STATUS[op.slice(12)] || op.slice(12)}` : op);
 const options = (map, selected) => Object.entries(map).map(([v, l]) => `<option value="${esc(v)}" ${v === selected ? 'selected' : ''}>${esc(l)}</option>`).join('');
@@ -178,6 +179,7 @@ function renderLogin(msg = '') {
     const { email, password } = formData(ev.target);
     const { data, error } = await sb.auth.signInWithPassword({ email, password });
     if (error) return renderLogin('E-mail ou senha inválidos.');
+    storageDel(WELCOME_KEY); // mostra a mensagem de boas-vindas a cada novo login
     state.session = data.session;
     afterAuth();
   });
@@ -296,7 +298,7 @@ async function route() {
 let refreshTimer;
 function subscribeRealtime() {
   const ch = sb.channel('rk-db-changes');
-  for (const table of ['sales', 'sale_items', 'products', 'product_units', 'stock_movements', 'expenses']) {
+  for (const table of ['sales', 'sale_items', 'products', 'product_units', 'stock_movements', 'expenses', 'monthly_goals']) {
     ch.on('postgres_changes', { event: '*', schema: 'public', table }, () => {
       clearTimeout(refreshTimer);
       refreshTimer = setTimeout(() => state.view?.refresh?.().catch(fail), 700);
@@ -309,11 +311,22 @@ function subscribeRealtime() {
 // Dashboard
 // ---------------------------------------------------------------------
 async function viewDashboard(el) {
+  const showWelcome = !storageGet(WELCOME_KEY);
   el.innerHTML = `
+    ${showWelcome ? `<div class="welcome" id="welcome" role="status">
+      <p>${esc(WELCOME_TEXT)}</p>
+      <button class="close" id="welcome-close" aria-label="Fechar mensagem" title="Fechar">×</button>
+    </div>` : ''}
     <div class="row"><h1>Dashboard</h1><span class="spacer"></span><span class="chip ok" title="Atualiza sozinho quando qualquer sócio registra algo">● ao vivo</span></div>
-    <div class="toolbar">${filtersHtml()}</div>
+    <section class="goals" id="goals"></section>
+    <div class="toolbar" id="dash-filters">${filtersHtml()}</div>
     <div id="dash"><p class="loading">Carregando…</p></div>`;
-  bindFilters(el, () => load().catch(fail));
+  $('#welcome-close', el)?.addEventListener('click', () => {
+    storageSet(WELCOME_KEY, '1');
+    $('#welcome', el).remove();
+  });
+  bindFilters($('#dash-filters', el), () => load().catch(fail));
+  const goals = mountGoals($('#goals', el));
 
   async function load() {
     const [from, to] = periodRange();
@@ -383,8 +396,256 @@ async function viewDashboard(el) {
       </div>`;
   }
 
-  await load();
-  return { refresh: load };
+  await Promise.all([load(), goals.load()]);
+  return { refresh: () => Promise.all([load(), goals.load()]) };
+}
+
+// ---------------------------------------------------------------------
+// Boas-vindas
+// ---------------------------------------------------------------------
+const WELCOME_TEXT = 'Olá, Calan! Seja bem-vindo para mais um dia de trabalho. Que seja um dia de muitas vendas!';
+const WELCOME_KEY = 'rk_welcome_dismissed';
+// sessionStorage: some ao fechar, volta no próximo login.
+function storageGet(k) { try { return sessionStorage.getItem(k); } catch { return null; } }
+function storageSet(k, v) { try { sessionStorage.setItem(k, v); } catch { /* sem storage */ } }
+function storageDel(k) { try { sessionStorage.removeItem(k); } catch { /* sem storage */ } }
+
+// ---------------------------------------------------------------------
+// Metas do Mês
+// ---------------------------------------------------------------------
+const monthKey = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;   // 'YYYY-MM'
+const monthDate = (key) => `${key}-01`;                                                  // 'YYYY-MM-01'
+const monthLabel = (key) => {
+  const [y, m] = key.split('-').map(Number);
+  const s = new Date(y, m - 1, 1).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+  return s.charAt(0).toUpperCase() + s.slice(1); // "Novembro de 2026"
+};
+let goalMonth = monthKey();
+
+// Anima um número do valor anterior até o novo (contagem suave).
+function animateNumber(node, to, format) {
+  if (!node) return;
+  const from = Number(node.dataset.v ?? 0);
+  node.dataset.v = to;
+  if (from === to || matchMedia('(prefers-reduced-motion: reduce)').matches) { node.textContent = format(to); return; }
+  const start = performance.now();
+  const dur = 700;
+  const step = (now) => {
+    const t = Math.min(1, (now - start) / dur);
+    const e = 1 - Math.pow(1 - t, 3);
+    node.textContent = format(from + (to - from) * e);
+    if (t < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+function mountGoals(box) {
+  box.innerHTML = `
+    <div class="goals-head">
+      <h2>Metas do Mês</h2><span class="month-label" id="g-label"></span>
+      <span class="spacer"></span>
+      <input type="month" id="g-month" value="${goalMonth}" aria-label="Mês e ano das metas">
+      <button id="g-history" type="button">Histórico</button>
+      <button class="primary" id="g-edit" type="button">Adicionar metas</button>
+    </div>
+    <div class="goals-grid">
+      <div class="goal-card" id="g-sales"></div>
+      <div class="goal-card" id="g-revenue"></div>
+    </div>`;
+
+  // Estrutura fixa dos cards (os números animam sem recriar o HTML).
+  for (const [id, label] of [['g-sales', 'Meta de vendas'], ['g-revenue', 'Meta de faturamento']]) {
+    $(`#${id}`, box).innerHTML = `
+      <div class="goal-top"><span class="goal-label">${label}</span><span class="goal-pct" data-pct>—</span></div>
+      <div class="goal-main"><span class="goal-value" data-value>0</span><span class="goal-of" data-of></span></div>
+      <div class="goal-bar" data-bar><div class="goal-seg"></div><div class="goal-seg"></div></div>
+      <div class="goal-foot"><span data-rest></span><span class="goal-legend" data-legend></span></div>`;
+  }
+
+  let current = null;
+
+  $('#g-month', box).addEventListener('change', (ev) => {
+    if (!ev.target.value) return;
+    goalMonth = ev.target.value;
+    load().catch(fail);
+  });
+  $('#g-edit', box).addEventListener('click', () => goalDialog(goalMonth, current?.goal, load));
+  $('#g-history', box).addEventListener('click', () => goalHistoryDialog((key) => {
+    goalMonth = key;
+    $('#g-month', box).value = key;
+    load().catch(fail);
+  }));
+
+  function renderCard(card, { achieved, target, owners, fmt, bigFmt = fmt, unit }) {
+    const has = Number(target) > 0;
+    const pct = has ? (achieved / target) * 100 : 0;
+    const done = has && achieved >= target;
+    const prevDone = card.classList.contains('done');
+    card.classList.toggle('done', done);
+
+    animateNumber($('[data-value]', card), Number(achieved), (v) => bigFmt(v));
+    const pctEl = $('[data-pct]', card);
+    if (has) animateNumber(pctEl, pct, (v) => `${v.toFixed(v > 0 && v < 10 ? 1 : 0).replace('.', ',')}%`);
+    else { pctEl.textContent = 'sem meta'; pctEl.dataset.v = 0; }
+    $('[data-of]', card).textContent = has ? `de ${fmt(target)}` : unit.noGoal;
+
+    // Barra segmentada por proprietário (cada sócio contribui com sua parte).
+    const bar = $('[data-bar]', card);
+    bar.classList.toggle('empty', !has);
+    const segs = $$('.goal-seg', bar);
+    const total = Math.max(Number(target) || 0, Number(achieved) || 0);
+    owners.forEach((o, i) => {
+      if (!segs[i]) return;
+      const w = has && total ? (o.value / total) * 100 : 0;
+      segs[i].style.width = `${Math.min(100, w)}%`;
+      segs[i].title = `${o.name}: ${fmt(o.value)}`;
+    });
+
+    // Quanto falta (+ ritmo diário no mês corrente)
+    const rest = $('[data-rest]', card);
+    const now = new Date();
+    const isCurrent = goalMonth === monthKey(now);
+    const isFuture = goalMonth > monthKey(now);
+    if (!has) {
+      rest.innerHTML = `Realizado no mês. <b>Defina uma meta</b> para acompanhar.`;
+    } else if (done) {
+      const over = achieved - target;
+      rest.innerHTML = `<span class="goal-badge">Meta batida</span>${over > 0 ? ` &nbsp;<b>+${esc(fmt(over))}</b> acima` : ''}`;
+    } else {
+      const left = target - achieved;
+      let extra = '';
+      if (isCurrent) {
+        const [y, m] = goalMonth.split('-').map(Number);
+        const daysLeft = new Date(y, m, 0).getDate() - now.getDate() + 1;
+        extra = daysLeft <= 1
+          ? ' · último dia do mês'
+          : ` · <b>${esc(fmt(left / daysLeft, true))}</b>/dia nos ${daysLeft} dias restantes`;
+      } else if (!isFuture) {
+        extra = ' · mês encerrado';
+      }
+      rest.innerHTML = `Faltam <b>${esc(fmt(left))}</b>${extra}`;
+    }
+    $('[data-legend]', card).innerHTML = owners
+      .map((o) => `<span title="${esc(fmt(o.value))}"><i></i>${esc(o.name)} ${esc(fmt(o.value))}</span>`).join('');
+
+    if (done && !prevDone) { card.classList.remove('goal-flash'); void card.offsetWidth; card.classList.add('goal-flash'); }
+  }
+
+  async function load() {
+    const data = await q(sb.rpc('goals_progress', { p_month: monthDate(goalMonth) }));
+    current = data;
+    const g = data.goal || {};
+    $('#g-label', box).textContent = monthLabel(goalMonth);
+    $('#g-edit', box).textContent = data.goal ? 'Editar metas' : 'Adicionar metas';
+    const owners = data.by_owner || [];
+    const salesFmt = (v, perDay) => {
+      if (perDay) { const n = Math.ceil(v); return `${n} venda${n === 1 ? '' : 's'}`; }
+      const n = Math.round(v);
+      return `${num(n)} venda${n === 1 ? '' : 's'}`;
+    };
+    const valueFmt = (v) => num(Math.round(v));
+    renderCard($('#g-sales', box), {
+      achieved: Number(data.sales_count), target: Number(g.sales_target) || 0,
+      owners: owners.map((o) => ({ name: o.display_name, value: Number(o.sales_count) })),
+      fmt: (v, perDay) => salesFmt(v, perDay === true),
+      bigFmt: valueFmt, // o número grande mostra só a contagem
+      unit: { noGoal: 'vendas no mês' },
+    });
+    renderCard($('#g-revenue', box), {
+      achieved: Number(data.revenue), target: Number(g.revenue_target) || 0,
+      owners: owners.map((o) => ({ name: o.display_name, value: Number(o.revenue) })),
+      fmt: (v) => brl(v),
+      unit: { noGoal: 'faturados no mês' },
+    });
+  }
+
+  return { load };
+}
+
+function goalDialog(key, existing, onSaved) {
+  const d = dialog(`
+    <div class="row"><h2 style="margin:0">${existing ? 'Editar metas' : 'Adicionar metas'}</h2><span class="spacer"></span><button data-close>Fechar</button></div>
+    <p class="muted" id="gd-meta"></p>
+    <form class="form" id="gd">
+      <label>Mês e ano<input type="month" name="month" value="${key}" required></label>
+      <label>Meta de vendas (quantidade)<input type="number" name="sales_target" min="1" step="1" placeholder="Ex.: 30"></label>
+      <label>Meta de faturamento (R$)<input name="revenue_target" inputmode="decimal" placeholder="Ex.: 150000"></label>
+      <p class="wide muted" style="margin:0">As duas metas são independentes: preencha uma ou as duas. Deixe em branco para remover uma meta.</p>
+      <div class="wide row"><button class="primary" type="submit">Salvar metas</button></div>
+    </form>`);
+  const form = $('#gd', d);
+
+  function fill(goal) {
+    form.sales_target.value = goal?.sales_target ?? '';
+    form.revenue_target.value = goal?.revenue_target != null ? String(goal.revenue_target).replace('.', ',') : '';
+    $('#gd-meta', d).innerHTML = goal
+      ? `Cadastrada por <b>${esc(ownerName(goal.created_by))}</b> em ${fmtDateTime(goal.created_at)} · última edição por <b>${esc(ownerName(goal.updated_by))}</b> em ${fmtDateTime(goal.updated_at)}`
+      : `Nenhuma meta cadastrada para ${esc(monthLabel(form.month.value))}.`;
+  }
+  fill(existing);
+
+  // Ao trocar o mês no formulário, carrega a meta daquele mês (se existir).
+  form.month.addEventListener('change', async () => {
+    if (!form.month.value) return;
+    try {
+      const rows = await q(sb.from('monthly_goals').select('*').eq('month', monthDate(form.month.value)).limit(1));
+      fill(rows[0]);
+    } catch (e) { fail(e); }
+  });
+
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const sales = form.sales_target.value.trim() ? Math.trunc(Number(form.sales_target.value)) : null;
+    const revenue = form.revenue_target.value.trim() ? toNum(form.revenue_target.value.replace(/\./g, '').replace(',', '.')) : null;
+    if (sales !== null && !(sales > 0)) return toast('A meta de vendas precisa ser maior que zero.', true);
+    if (revenue !== null && !(revenue > 0)) return toast('A meta de faturamento precisa ser maior que zero.', true);
+    try {
+      const rows = await q(sb.from('monthly_goals').select('id').eq('month', monthDate(form.month.value)).limit(1));
+      if (!rows.length && sales === null && revenue === null) return toast('Informe pelo menos uma meta.', true);
+      await q(sb.from('monthly_goals').upsert(
+        { month: monthDate(form.month.value), sales_target: sales, revenue_target: revenue },
+        { onConflict: 'month' },
+      ));
+      toast('Metas salvas.');
+      goalMonth = form.month.value;
+      const picker = $('#g-month');
+      if (picker) picker.value = goalMonth;
+      d.close();
+      await onSaved();
+    } catch (e) { fail(e); }
+  });
+}
+
+async function goalHistoryDialog(onPick) {
+  const rows = await q(sb.rpc('goals_history')).catch((e) => { fail(e); return null; });
+  if (!rows) return;
+  const pctCell = (a, t, fmt) => {
+    if (!(Number(t) > 0)) return '<span class="muted">—</span>';
+    const p = (Number(a) / Number(t)) * 100;
+    return `${esc(fmt(a))} <span class="muted">/ ${esc(fmt(t))}</span>
+      <div class="hist-bar"><div style="width:${Math.min(100, p)}%"></div></div>
+      <span class="muted" style="font-size:12px">${p.toFixed(0)}%${p >= 100 ? ' · batida' : ''}</span>`;
+  };
+  const d = dialog(`
+    <div class="row"><h2 style="margin:0">Histórico de metas</h2><span class="spacer"></span><button data-close>Fechar</button></div>
+    ${rows.length ? `<div class="table-wrap"><table>
+      <thead><tr><th>Mês</th><th>Vendas</th><th>Faturamento</th><th>Última edição</th></tr></thead>
+      <tbody>${rows.map((r) => {
+        const key = r.month.slice(0, 7);
+        return `<tr class="clickable" data-key="${key}">
+          <td><b>${esc(monthLabel(key))}</b></td>
+          <td>${pctCell(r.sales_count, r.sales_target, (v) => num(v))}</td>
+          <td>${pctCell(r.revenue, r.revenue_target, brl)}</td>
+          <td class="muted">${esc(ownerName(r.updated_by))}<br>${fmtDateTime(r.updated_at)}</td>
+        </tr>`;
+      }).join('')}</tbody></table></div>
+      <p class="muted">Clique em um mês para abri-lo no Dashboard.</p>` : '<p class="muted">Nenhuma meta cadastrada ainda.</p>'}`);
+  d.addEventListener('click', (ev) => {
+    const tr = ev.target.closest('tr[data-key]');
+    if (!tr) return;
+    d.close();
+    onPick(tr.dataset.key);
+  });
 }
 
 function kpi(label, value, sub = '', cls = '') {
@@ -1115,7 +1376,7 @@ async function viewCustomers(el) {
 // Auditoria
 // ---------------------------------------------------------------------
 async function viewAudit(el) {
-  const TABLES = { '': 'Tudo', sales: 'Vendas', sale_items: 'Itens de venda', products: 'Produtos', product_units: 'IMEIs', stock_movements: 'Movimentações', expenses: 'Despesas', customers: 'Clientes' };
+  const TABLES = { '': 'Tudo', sales: 'Vendas', sale_items: 'Itens de venda', products: 'Produtos', product_units: 'IMEIs', stock_movements: 'Movimentações', expenses: 'Despesas', customers: 'Clientes', monthly_goals: 'Metas' };
   let table = '';
   el.innerHTML = `
     <h1>Auditoria</h1>
@@ -1162,6 +1423,7 @@ function auditDetail(a) {
     case 'stock_movements': return `${r.quantity > 0 ? '+' : ''}${r.quantity} ${r.notes ? '· ' + r.notes : ''}`;
     case 'expenses': return `${r.description} · ${brl(r.amount)}`;
     case 'customers': return r.name;
+    case 'monthly_goals': return `${monthLabel(String(r.month).slice(0, 7))} · ${r.sales_target ?? '—'} vendas · ${r.revenue_target != null ? brl(r.revenue_target) : '—'}`;
     default: return '';
   }
 }
