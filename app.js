@@ -165,21 +165,28 @@ function bindFilters(root, onChange) {
 function renderLogin(msg = '') {
   $('#app').innerHTML = `
     <div class="login-shell">
-      <aside class="login-art">
-        <div class="row"><span class="logo-mark">RK</span><div><div class="brand-name">RK Imports</div><div class="brand-sub">Gestão</div></div></div>
+      <aside class="login-art" aria-label="RK Imports">
         <div>
-          <p class="eyebrow">Plataforma de gestão</p>
-          <div class="big">Vendas, estoque e metas<br><span>em tempo real.</span></div>
+          <p class="eyebrow">Plataforma oficial</p>
+          <h2 class="crm-title">CRM RK IMPORTS</h2>
+          <p class="crm-sub">Gestão e Organização Empresarial.</p>
         </div>
-        <p class="tag">iPhones, smartphones e acessórios. Controle por IMEI, auditoria de cada operação e o desempenho da loja num só lugar.</p>
+        <div class="login-logo-stage"><img class="login-logo" src="logo.png" alt="Logo RK Imports"></div>
+        <div class="foot"><span>Vendas</span><span>Estoque por IMEI</span><span>Metas</span><span>Auditoria</span></div>
       </aside>
       <div class="login">
+        <div class="login-theme">${themeButtonHtml()}</div>
         <div class="card reveal">
-          <p class="eyebrow">Acesso restrito</p>
-          <h1>Entrar</h1>
-          <p class="muted" style="margin:6px 0 0">Área exclusiva dos proprietários.</p>
+          <div class="mobile-brand">
+            <img src="logo.png" alt="Logo RK Imports">
+            <div class="t">CRM RK IMPORTS</div>
+            <div class="s">Gestão e Organização Empresarial.</div>
+          </div>
+          <p class="eyebrow">Acesso restrito aos proprietários</p>
+          <h1>Seja bem-vindo!</h1>
+          <p class="lead">Acompanhe suas vendas, gerencie seu estoque, organize seus clientes e tenha controle completo do desempenho da RK Imports em um só lugar.</p>
           <form id="login-form">
-            <label>E-mail<input type="email" name="email" required autocomplete="username" placeholder="voce@exemplo.com"></label>
+            <label>E-mail<input type="email" name="email" required autocomplete="username" placeholder="seu-email@exemplo.com"></label>
             <label>Senha<input type="password" name="password" required autocomplete="current-password" placeholder="••••••••"></label>
             <button class="primary" type="submit">Entrar</button>
             <button type="button" id="forgot">Esqueci minha senha</button>
@@ -188,6 +195,7 @@ function renderLogin(msg = '') {
         </div>
       </div>
     </div>`;
+  bindThemeButtons($('#app'));
   $('#login-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const { email, password } = formData(ev.target);
@@ -300,11 +308,11 @@ function renderShell() {
   const name = state.me?.display_name || '';
   $('#app').innerHTML = `
     <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-      <defs><linearGradient id="rk-ring-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#ffffff"/><stop offset="100%" stop-color="#8b9099"/></linearGradient></defs>
+      <defs><linearGradient id="rk-ring-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" style="stop-color:var(--ring-a)"/><stop offset="100%" style="stop-color:var(--ring-b)"/></linearGradient></defs>
     </svg>
     <div class="layout">
       <nav class="side">
-        <div class="brand"><span class="logo-mark">RK</span><div class="brand-text"><div class="brand-name">RK Imports</div><div class="brand-sub">Gestão</div></div></div>
+        <div class="brand"><img class="brand-logo" src="logo.png" alt="RK Imports"><div class="brand-text"><div class="brand-name">CRM RK Imports</div><div class="brand-sub">Gestão</div></div></div>
         <div class="nav-label">Menu</div>
         ${Object.entries(ROUTES).map(([k, [label]]) => `<a href="#/${k}" data-route="${k}" title="${label}">${icon(k)}<span>${label}</span></a>`).join('')}
         <div class="who">
@@ -313,9 +321,38 @@ function renderShell() {
           <button class="logout" id="logout" title="Sair" aria-label="Sair">${icon('logout')}</button>
         </div>
       </nav>
-      <main id="view"></main>
+      <div class="content">
+        <header class="topbar"><span class="crumb" id="crumb"></span>${themeButtonHtml()}</header>
+        <main id="view"></main>
+      </div>
     </div>`;
   $('#logout').addEventListener('click', () => sb.auth.signOut());
+  bindThemeButtons($('#app'));
+}
+
+// ---------------------------------------------------------------------
+// Tema claro / escuro (salvo no navegador; vale para todo o CRM)
+// ---------------------------------------------------------------------
+const THEME_KEY = 'rk_theme';
+const getTheme = () => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  try { localStorage.setItem(THEME_KEY, theme); } catch { /* sem storage */ }
+  const meta = document.querySelector('meta[name=theme-color]');
+  if (meta) meta.content = theme === 'light' ? '#f3f4f6' : '#060708';
+}
+function themeButtonHtml() {
+  return `<button type="button" class="theme-toggle" data-theme-toggle title="Alternar tema claro/escuro" aria-label="Alternar tema claro/escuro">
+    <svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+    <svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+  </button>`;
+}
+function bindThemeButtons(root) {
+  $$('[data-theme-toggle]', root).forEach((b) => b.addEventListener('click', () => {
+    applyTheme(getTheme() === 'light' ? 'dark' : 'light');
+    // Gráficos usam cores do tema: redesenha a tela atual se ela tiver gráficos.
+    if (state.me) { setupChartDefaults(); if (state.view?.retheme) state.view.retheme(); }
+  }));
 }
 
 let routeSeq = 0;
@@ -323,6 +360,8 @@ async function route() {
   const key = (location.hash.match(/^#\/([\w-]+)/) || [])[1] || 'dashboard';
   const [, fn] = ROUTES[key] || ROUTES.dashboard;
   $$('nav.side a').forEach((a) => a.classList.toggle('active', a.dataset.route === key));
+  const crumb = $('#crumb');
+  if (crumb) crumb.textContent = `CRM RK Imports / ${(ROUTES[key] || ROUTES.dashboard)[0]}`;
   const main = $('#view');
   if (!main) return;
   const seq = ++routeSeq;
@@ -356,18 +395,29 @@ function subscribeRealtime() {
 // Dashboard
 // ---------------------------------------------------------------------
 // Paleta dos gráficos (preto/branco/cinza da RK Imports)
-const CH = {
-  white: '#f4f5f7', gray: '#8b9099', dark: '#4a4f57', grid: 'rgba(255,255,255,.06)',
-  owners: ['#f4f5f7', '#7b808a', '#4a4f57'],
+// As cores mudam conforme o tema (preenchidas por setupChartDefaults).
+const CHART_THEMES = {
+  dark: {
+    white: '#f4f5f7', gray: '#8b9099', grid: 'rgba(255,255,255,.06)', rgb: '255,255,255', tick: '#8b9099', tickStrong: '#c9ccd2',
+    owners: ['#f4f5f7', '#7b808a', '#4a4f57'], empty: 'rgba(255,255,255,.06)', donutBorder: '#0d0e11', hoverBar: '#ffffff', pointRing: '#000',
+    tipBg: 'rgba(14,15,18,.96)', tipBorder: 'rgba(255,255,255,.14)', tipTitle: '#ffffff', tipBody: '#d4d6db',
+  },
+  light: {
+    white: '#0b0c0f', gray: '#8b9099', grid: 'rgba(0,0,0,.06)', rgb: '11,12,15', tick: '#6b7079', tickStrong: '#2b2f36',
+    owners: ['#0b0c0f', '#8b9099', '#c4c8ce'], empty: 'rgba(0,0,0,.06)', donutBorder: '#ffffff', hoverBar: '#000000', pointRing: '#fff',
+    tipBg: 'rgba(255,255,255,.98)', tipBorder: 'rgba(0,0,0,.12)', tipTitle: '#0b0c0f', tipBody: '#3a3f47',
+  },
 };
+const CH = { ...CHART_THEMES.dark };
 function setupChartDefaults() {
-  Chart.defaults.color = '#8b9099';
+  Object.assign(CH, CHART_THEMES[getTheme()]);
+  Chart.defaults.color = CH.tick;
   Chart.defaults.font.family = "'Inter', system-ui, sans-serif";
   Chart.defaults.font.size = 12;
   Chart.defaults.borderColor = CH.grid;
   Object.assign(Chart.defaults.plugins.tooltip, {
-    backgroundColor: 'rgba(14,15,18,.96)', borderColor: 'rgba(255,255,255,.14)', borderWidth: 1,
-    titleColor: '#fff', bodyColor: '#d4d6db', padding: 12, cornerRadius: 10, boxPadding: 5,
+    backgroundColor: CH.tipBg, borderColor: CH.tipBorder, borderWidth: 1,
+    titleColor: CH.tipTitle, bodyColor: CH.tipBody, padding: 12, cornerRadius: 10, boxPadding: 5,
     titleFont: { weight: '600' }, usePointStyle: true,
   });
   Chart.defaults.plugins.legend.labels.usePointStyle = true;
@@ -382,8 +432,8 @@ const fillGradient = (alphaTop) => (ctx) => {
   const { ctx: c, chartArea } = chart;
   if (!chartArea) return 'transparent';
   const g = c.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
-  g.addColorStop(0, `rgba(255,255,255,${alphaTop})`);
-  g.addColorStop(1, 'rgba(255,255,255,0)');
+  g.addColorStop(0, `rgba(${CH.rgb},${alphaTop})`);
+  g.addColorStop(1, `rgba(${CH.rgb},0)`);
   return g;
 };
 const brlShort = (v) => {
@@ -515,7 +565,7 @@ async function viewDashboard(el) {
         labels: s.map((x) => x.label),
         datasets: money ? [
           { label: 'Faturamento', data: s.map((x) => x.revenue), borderColor: CH.white, backgroundColor: fillGradient(0.22), fill: true,
-            tension: 0.35, cubicInterpolationMode: 'monotone', borderWidth: 2, pointRadius: 0, pointHoverRadius: 5, pointBackgroundColor: CH.white, pointHoverBorderColor: '#000', pointHoverBorderWidth: 2 },
+            tension: 0.35, cubicInterpolationMode: 'monotone', borderWidth: 2, pointRadius: 0, pointHoverRadius: 5, pointBackgroundColor: CH.white, pointHoverBorderColor: CH.pointRing, pointHoverBorderWidth: 2 },
           { label: 'Lucro bruto', data: s.map((x) => x.profit), borderColor: CH.gray, backgroundColor: 'transparent', fill: false,
             tension: 0.35, cubicInterpolationMode: 'monotone', borderWidth: 1.6, borderDash: [5, 4], pointRadius: 0, pointHoverRadius: 4, pointBackgroundColor: CH.gray },
         ] : [
@@ -548,8 +598,8 @@ async function viewDashboard(el) {
         labels: hasData ? owners.map((o) => o.display_name) : ['Sem vendas'],
         datasets: [{
           data: hasData ? owners.map((o) => Number(o.revenue)) : [1],
-          backgroundColor: hasData ? owners.map((_, i) => CH.owners[i % CH.owners.length]) : ['rgba(255,255,255,.06)'],
-          borderColor: '#0b0c0f', borderWidth: 3, hoverOffset: 8, spacing: hasData ? 2 : 0,
+          backgroundColor: hasData ? owners.map((_, i) => CH.owners[i % CH.owners.length]) : [CH.empty],
+          borderColor: CH.donutBorder, borderWidth: 3, hoverOffset: 8, spacing: hasData ? 2 : 0,
         }],
       },
       options: {
@@ -576,8 +626,8 @@ async function viewDashboard(el) {
         labels: top.map((p) => (p.name.length > 26 ? p.name.slice(0, 25) + '…' : p.name)),
         datasets: [{
           label: 'Unidades', data: top.map((p) => Number(p.qty)),
-          backgroundColor: top.map((_, i) => `rgba(244,245,247,${Math.max(0.25, 0.95 - i * 0.1)})`),
-          hoverBackgroundColor: '#ffffff', borderRadius: 6, borderSkipped: false, barThickness: 16,
+          backgroundColor: top.map((_, i) => `rgba(${CH.rgb},${Math.max(0.25, 0.95 - i * 0.1)})`),
+          hoverBackgroundColor: CH.hoverBar, borderRadius: 6, borderSkipped: false, barThickness: 16,
         }],
       },
       options: {
@@ -591,7 +641,7 @@ async function viewDashboard(el) {
         },
         scales: {
           x: { beginAtZero: true, border: { display: false }, ticks: { precision: 0, maxTicksLimit: 5 } },
-          y: { grid: { display: false }, border: { display: false }, ticks: { color: '#c9ccd2' } },
+          y: { grid: { display: false }, border: { display: false }, ticks: { color: CH.tickStrong } },
         },
       },
     });
@@ -659,6 +709,11 @@ async function viewDashboard(el) {
   return {
     refresh: () => Promise.all([load(), goals.load()]),
     destroy: () => Object.values(charts).forEach((c) => c.destroy()),
+    // Troca de tema: recria os gráficos com a paleta nova (sem recarregar dados).
+    retheme: () => {
+      for (const k of Object.keys(charts)) { charts[k].destroy(); delete charts[k]; }
+      if (last) { drawDays(last); drawOwners(last.d); drawTop(last.d); }
+    },
   };
 }
 
@@ -947,36 +1002,50 @@ async function viewNewSale(el) {
   items = [newItem()];
 
   el.innerHTML = `
-    <h1>Nova venda</h1>
-    <form id="sale-form">
-      <div class="card">
-        <div class="form">
-          <label>Data e hora<input type="datetime-local" name="sold_at" value="${localDateTimeInput(new Date())}" required></label>
-          <label>Cliente<input name="customer_name" placeholder="Nome do cliente"></label>
-          <label>Telefone<input name="customer_phone" placeholder="(85) 9…" inputmode="tel"></label>
-          <label>Forma de pagamento<select name="payment_method">${options(PAYMENT, 'pix')}</select></label>
-          <label>Parcelas<input type="number" name="installments" min="1" max="24" value="1"></label>
-          <label>Taxa (maquininha)<input name="fee" inputmode="decimal" value="0"></label>
-          <label>Desconto geral<input name="discount" inputmode="decimal" value="0"></label>
-          <label>Responsável<input value="${esc(state.me?.display_name)}" disabled title="Preenchido automaticamente com o usuário logado"></label>
-          <label class="wide">Observações<input name="notes"></label>
+    <header class="page-head"><div><p class="eyebrow">Vendas</p><h1>Nova venda</h1></div></header>
+    <form id="sale-form" class="sale-layout">
+      <div>
+        <div class="card">
+          <p class="section-title">1 · Cliente e pagamento</p>
+          <div class="form">
+            <label>Cliente<input name="customer_name" placeholder="Nome do cliente"></label>
+            <label>Telefone<input name="customer_phone" placeholder="(85) 9…" inputmode="tel"></label>
+            <label>Data e hora<input type="datetime-local" name="sold_at" value="${localDateTimeInput(new Date())}" required></label>
+            <label>Forma de pagamento<select name="payment_method">${options(PAYMENT, 'pix')}</select></label>
+            <label>Parcelas<input type="number" name="installments" min="1" max="24" value="1"></label>
+            <label>Responsável<input value="${esc(state.me?.display_name)}" disabled title="Preenchido automaticamente com o usuário logado"></label>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row" style="margin-bottom:12px">
+            <p class="section-title" style="margin:0">2 · Itens da venda</p><span class="spacer"></span>
+            <input id="imei-quick" placeholder="Bipar/digitar IMEI para adicionar" inputmode="numeric" style="min-width:240px">
+            <button type="button" id="add-item">+ Item</button>
+          </div>
+          <div class="table-wrap"><table class="items-table">
+            <thead><tr><th style="min-width:200px">Produto</th><th style="min-width:170px">IMEI</th><th>Qtd</th><th>Preço un.</th><th>Custo un.</th><th>Desconto</th>
+              <th class="num">Total</th><th class="num">Lucro</th><th></th></tr></thead>
+            <tbody id="items"></tbody>
+          </table></div>
+        </div>
+
+        <div class="card">
+          <p class="section-title">3 · Ajustes e observações</p>
+          <div class="form">
+            <label>Desconto geral (R$)<input name="discount" inputmode="decimal" value="0"></label>
+            <label>Taxa da maquininha (R$)<input name="fee" inputmode="decimal" value="0"></label>
+            <label class="wide">Observações<input name="notes" placeholder="Ex.: garantia, brinde, condição combinada…"></label>
+          </div>
         </div>
       </div>
 
-      <div class="card">
-        <div class="row" style="margin-bottom:8px">
-          <h2 style="margin:0">Itens</h2><span class="spacer"></span>
-          <input id="imei-quick" placeholder="Bipar/digitar IMEI para adicionar" inputmode="numeric" style="min-width:260px">
-          <button type="button" id="add-item">+ Item</button>
-        </div>
-        <div class="table-wrap"><table class="items-table">
-          <thead><tr><th style="min-width:200px">Produto</th><th style="min-width:170px">IMEI</th><th>Qtd</th><th>Preço un.</th><th>Custo un.</th><th>Desconto</th>
-            <th class="num">Total</th><th class="num">Lucro</th><th></th></tr></thead>
-          <tbody id="items"></tbody>
-        </table></div>
-        <div class="totals" id="totals" style="margin-top:12px"></div>
-      </div>
-      <div class="row"><span class="spacer"></span><button class="primary" type="submit" id="save-sale">Registrar venda</button></div>
+      <aside class="card sale-summary">
+        <p class="section-title">Resumo da venda</p>
+        <div class="totals" id="totals"></div>
+        <button class="primary" type="submit" id="save-sale">Registrar venda</button>
+        <p class="muted" style="font-size:12px;margin:10px 0 0;text-align:center">O estoque é atualizado automaticamente ao registrar.</p>
+      </aside>
     </form>`;
 
   const form = $('#sale-form', el);
@@ -1017,15 +1086,21 @@ async function viewNewSale(el) {
     const fee = toNum(form.fee.value);
     const total = sums.gross - sums.itemsDisc - disc;
     const gp = total - sums.cost;
+    const count = items.filter((i) => i.product_id).length;
     $('#totals', el).innerHTML = `
-      <span>Subtotal</span><span class="right">${brl(sums.gross)}</span>
-      <span>Descontos nos itens</span><span class="right">− ${brl(sums.itemsDisc)}</span>
-      <span>Desconto geral</span><span class="right">− ${brl(disc)}</span>
+      <span class="muted">Itens</span><span class="right">${count}</span>
+      <span class="muted">Subtotal</span><span class="right">${brl(sums.gross)}</span>
+      <span class="muted">Descontos nos itens</span><span class="right">− ${brl(sums.itemsDisc)}</span>
+      <span class="muted">Desconto geral</span><span class="right">− ${brl(disc)}</span>
+      <span class="sep"></span>
       <span class="big">Total</span><span class="right big">${brl(total)}</span>
-      <span>Custo</span><span class="right">${brl(sums.cost)}</span>
-      <span>Lucro bruto</span><span class="right ${signClass(gp)}">${brl(gp)}</span>
-      <span>Taxa</span><span class="right">− ${brl(fee)}</span>
-      <span><b>Lucro da venda</b></span><span class="right ${signClass(gp - fee)}"><b>${brl(gp - fee)}</b></span>`;
+      <span class="sep"></span>
+      <span class="muted">Custo dos produtos</span><span class="right">${brl(sums.cost)}</span>
+      <span class="muted">Lucro bruto</span><span class="right ${signClass(gp)}">${brl(gp)}</span>
+      <span class="muted">Taxa da maquininha</span><span class="right">− ${brl(fee)}</span>
+      <span class="sep"></span>
+      <span><b>Lucro da venda</b><br><span class="muted" style="font-size:12px">${total > 0 ? `margem ${pct(gp - fee, total)}` : ''}</span></span>
+      <span class="right profit-big ${signClass(gp - fee)}">${brl(gp - fee)}</span>`;
   }
 
   el.addEventListener('change', (ev) => {
@@ -1295,29 +1370,70 @@ async function viewStock(el) {
 
 async function tabProducts(box) {
   const rows = await q(sb.from('v_stock').select('*').order('active', { ascending: false }).order('name'));
+  const act = rows.filter((p) => p.active);
+  const sum = (arr, k) => arr.reduce((a, p) => a + Number(p[k] || 0), 0);
+  const phones = act.filter((p) => p.control === 'imei');
+  const acc = act.filter((p) => p.control === 'quantidade');
+  const low = act.filter((p) => p.min_stock > 0 && p.available <= p.min_stock);
+  const marginOf = (p) => (Number(p.default_price) > 0 ? pct(Number(p.default_price) - Number(p.default_cost), p.default_price) : '—');
   box.innerHTML = `
-    <div class="toolbar"><label>Buscar<input id="search" placeholder="Nome, marca, modelo…"></label>
-      <span class="spacer"></span><button class="primary" id="new-product">+ Novo produto</button></div>
-    <div class="card table-wrap"><table>
-      <thead><tr><th>Produto</th><th>Categoria</th><th>Controle</th><th class="num">Disponível</th><th class="num">Custo padrão</th><th class="num">Preço padrão</th><th class="num">Valor (custo)</th><th>Status</th></tr></thead>
-      <tbody>${rows.map((p) => `
-        <tr class="clickable ${p.active ? '' : 'muted'}" data-id="${p.id}" data-search="${esc([p.name, p.brand, p.model, p.category, p.sku].join(' ').toLowerCase())}">
-          <td><b>${esc(p.name)}</b> <span class="muted">${esc([p.storage, p.color, p.condition !== 'novo' ? p.condition : ''].filter(Boolean).join(' · '))}</span></td>
-          <td>${esc(p.category)}</td><td>${p.control === 'imei' ? '<span class="chip">IMEI</span>' : '<span class="chip">Quantidade</span>'}</td>
-          <td class="num ${p.min_stock > 0 && p.available <= p.min_stock ? 'neg' : ''}">${num(p.available)}</td>
-          <td class="num">${brl(p.default_cost)}</td><td class="num">${brl(p.default_price)}</td><td class="num">${brl(p.stock_cost_value)}</td>
+    <div class="grid kpis stock-kpis">
+      <div class="kpi reveal feature"><div class="kpi-top"><span class="label">Unidades em estoque</span><span class="ico">${icon('value')}</span></div>
+        <div class="value">${num(sum(act, 'available'))}</div><div class="sub">${num(sum(phones, 'available'))} smartphones · ${num(sum(acc, 'available'))} acessórios</div></div>
+      <div class="kpi reveal"><div class="kpi-top"><span class="label">Valor em estoque (custo)</span><span class="ico">${icon('profit')}</span></div>
+        <div class="value">${brl(sum(act, 'stock_cost_value'))}</div><div class="sub">quanto foi investido</div></div>
+      <div class="kpi reveal"><div class="kpi-top"><span class="label">Valor de venda estimado</span><span class="ico">${icon('revenue')}</span></div>
+        <div class="value">${brl(sum(act, 'stock_price_value'))}</div><div class="sub">pelo preço padrão</div></div>
+      <div class="kpi reveal"><div class="kpi-top"><span class="label">Produtos ativos</span><span class="ico">${icon('phone')}</span></div>
+        <div class="value">${num(act.length)}</div><div class="sub ${low.length ? 'neg' : ''}">${low.length ? `${low.length} abaixo do mínimo` : 'nenhum abaixo do mínimo'}</div></div>
+    </div>
+    <div class="toolbar glass"><label style="flex:1;min-width:200px">Buscar produto<input id="search" placeholder="Nome, marca, modelo, SKU…"></label>
+      <label>Tipo<select id="ptype"><option value="">Todos</option><option value="imei">Smartphones (IMEI)</option><option value="quantidade">Acessórios</option></select></label>
+      <button class="primary" id="new-product">+ Novo produto</button></div>
+    <div class="card"><div class="table-wrap"><table>
+      <thead><tr><th>Produto</th><th>Tipo</th><th class="num">Em estoque</th><th class="num">Custo</th><th class="num">Preço</th><th class="num">Margem</th><th class="num">Valor (custo)</th><th>Status</th></tr></thead>
+      <tbody>${rows.map((p) => {
+        const isLow = p.min_stock > 0 && p.available <= p.min_stock;
+        const details = [p.brand, p.storage, p.color, p.condition !== 'novo' ? p.condition : '', p.sku ? `SKU ${p.sku}` : ''].filter(Boolean).join(' · ');
+        return `
+        <tr class="clickable ${p.active ? '' : 'muted'}" data-id="${p.id}" data-type="${p.control}" data-search="${esc([p.name, p.brand, p.model, p.category, p.sku, p.color, p.storage].join(' ').toLowerCase())}">
+          <td class="prod-name"><b>${esc(p.name)}</b><small>${esc(details || p.category)}</small></td>
+          <td>${p.control === 'imei' ? '<span class="chip">IMEI</span>' : '<span class="chip">Quantidade</span>'}</td>
+          <td class="num"><span class="qty-pill ${isLow ? 'low' : ''} ${Number(p.available) === 0 ? 'zero' : ''}" title="${isLow ? `Abaixo do mínimo (${p.min_stock})` : ''}">${num(p.available)}</span></td>
+          <td class="num">${brl(p.default_cost)}</td><td class="num">${brl(p.default_price)}</td>
+          <td class="num muted">${marginOf(p)}</td>
+          <td class="num">${brl(p.stock_cost_value)}</td>
           <td>${p.active ? '<span class="chip ok">Ativo</span>' : '<span class="chip">Inativo</span>'}</td>
-        </tr>`).join('')}</tbody>
-    </table></div>`;
-  $('#search', box).addEventListener('input', (ev) => {
-    const s = ev.target.value.toLowerCase();
-    $$('tr[data-search]', box).forEach((tr) => (tr.hidden = !tr.dataset.search.includes(s)));
-  });
+        </tr>`;
+      }).join('')}</tbody>
+    </table></div>
+    ${rows.length ? '<p class="muted" style="margin:12px 0 0;font-size:12.5px">Clique em um produto para editar os dados e o estoque.</p>' : '<p class="muted">Nenhum produto cadastrado ainda.</p>'}</div>`;
+  const applyFilter = () => {
+    const s = $('#search', box).value.toLowerCase();
+    const t = $('#ptype', box).value;
+    $$('tr[data-search]', box).forEach((tr) => (tr.hidden = !tr.dataset.search.includes(s) || (t && tr.dataset.type !== t)));
+  };
+  $('#search', box).addEventListener('input', applyFilter);
+  $('#ptype', box).addEventListener('change', applyFilter);
   $('#new-product', box).addEventListener('click', () => productDialog(null));
   box.addEventListener('click', (ev) => {
     const tr = ev.target.closest('tr[data-id]');
     if (tr) productDialog(rows.find((r) => r.id === tr.dataset.id));
   });
+}
+
+// Grava a quantidade FINAL de um acessório. O banco calcula a diferença
+// sobre o saldo atual e registra a movimentação (set_product_stock).
+// Se a função ainda não existir no banco, usa a movimentação direta.
+async function setProductStock(productId, quantity) {
+  const { error } = await sb.rpc('set_product_stock', { p_product_id: productId, p_quantity: quantity });
+  if (!error) return;
+  if (error.code !== 'PGRST202') throw error;
+  const cur = await q(sb.from('products').select('stock_qty').eq('id', productId).single());
+  const delta = quantity - Number(cur.stock_qty);
+  if (delta !== 0) {
+    await q(sb.from('stock_movements').insert({ product_id: productId, type: delta > 0 && cur.stock_qty === 0 ? 'entrada' : 'ajuste', quantity: delta, notes: 'Ajuste pelo cadastro do produto' }));
+  }
 }
 
 function productDialog(p) {
@@ -1341,41 +1457,105 @@ function productDialog(p) {
       <label>Custo padrão<input name="default_cost" inputmode="decimal" value="${p.default_cost}"></label>
       <label>Preço de venda padrão<input name="default_price" inputmode="decimal" value="${p.default_price}"></label>
       <label>Estoque mínimo<input type="number" min="0" name="min_stock" value="${p.min_stock}"></label>
-      ${isNew ? `<label data-qty-only>Estoque inicial (quantidade)<input type="number" min="0" name="initial_qty" value="0"></label>` : ''}
       <label>Status<select name="active"><option value="true" ${p.active ? 'selected' : ''}>Ativo</option><option value="false" ${p.active ? '' : 'selected'}>Inativo</option></select></label>
       <label class="wide">Observações<input name="notes" value="${esc(p.notes || '')}"></label>
-      <div class="wide row"><button class="primary" type="submit">${isNew ? 'Cadastrar' : 'Salvar'}</button>
-        ${isNew ? '<span class="muted">Smartphones: depois de cadastrar, registre os IMEIs em "Entrada / ajuste".</span>' : ''}
+
+      <fieldset class="wide stock-box">
+        <legend>Estoque</legend>
+        <div data-only="quantidade">
+          <div class="form">
+            <label>Quantidade em estoque<input type="number" min="0" step="1" name="stock_qty" value="${Number(p.available || 0)}"></label>
+            <p class="muted hint">Informe a quantidade <b>real</b> em estoque. A diferença é gravada no banco como movimentação de ajuste, com o seu nome, e aparece na hora em todas as telas.</p>
+          </div>
+        </div>
+        <div data-only="imei">
+          <div class="stock-imei-head">
+            <div><span class="stock-big" id="imei-count">${Number(p.available || 0)}</span> <span class="muted">unidade(s) em estoque</span></div>
+            <span class="muted hint">Cada smartphone entra no estoque pelo seu IMEI (15 dígitos). A venda dá baixa automática.</span>
+          </div>
+          <div class="imei-list" id="imei-list"></div>
+          <div class="form">
+            <label class="wide">Adicionar IMEIs (um por linha)<textarea name="new_imeis" placeholder="356789012345678&#10;356789012345679"></textarea></label>
+            <label>Custo de cada unidade<input name="unit_cost" inputmode="decimal" placeholder="usa o custo padrão"></label>
+            <p class="muted hint" id="imei-preview" style="align-self:end;margin:0"></p>
+          </div>
+        </div>
+      </fieldset>
+
+      <div class="wide row"><button class="primary" type="submit">${isNew ? 'Cadastrar produto' : 'Salvar alterações'}</button>
         <span class="spacer"></span>${isNew ? '' : '<button type="button" class="danger" id="del">Excluir</button>'}</div>
     </form>`);
   const form = $('#pf', d);
-  const toggleQty = () => { const l = $('[data-qty-only]', d); if (l) l.hidden = form.control.value !== 'quantidade'; };
-  form.control.addEventListener('change', toggleQty);
-  toggleQty();
+  const originalQty = Number(p.available || 0);
+  const toggleControl = () => $$('[data-only]', d).forEach((x) => (x.hidden = x.dataset.only !== form.control.value));
+  form.control.addEventListener('change', toggleControl);
+  toggleControl();
+
+  const parseImeis = () => [...new Set(form.new_imeis.value.split(/\s+/).map((s) => s.replace(/\D/g, '')).filter(Boolean))];
+  form.new_imeis.addEventListener('input', () => {
+    const list = parseImeis();
+    const bad = list.filter((i) => i.length !== 15).length;
+    $('#imei-preview', d).innerHTML = list.length
+      ? `${list.length} IMEI(s) para adicionar${bad ? ` · <span class="neg">${bad} inválido(s)</span>` : ''}` : '';
+  });
+
+  // IMEIs atualmente em estoque deste produto
+  if (!isNew && p.control === 'imei') {
+    q(sb.from('product_units').select('imei').eq('product_id', p.id).eq('status', 'em_estoque').order('imei'))
+      .then((units) => {
+        $('#imei-count', d).textContent = units.length;
+        $('#imei-list', d).innerHTML = units.map((u) => `<code class="chip">${esc(u.imei)}</code>`).join('');
+      })
+      .catch(fail);
+  }
 
   form.addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const f = formData(form);
+    const control = isNew ? f.control : p.control;
     const row = {
       name: f.name.trim(), category: f.category, brand: f.brand || null, model: f.model || null, storage: f.storage || null,
       color: f.color || null, condition: f.condition, sku: f.sku || null, default_cost: toNum(f.default_cost),
       default_price: toNum(f.default_price), min_stock: Number(f.min_stock) || 0, active: f.active === 'true', notes: f.notes || null,
     };
+
+    // Validações de estoque antes de gravar qualquer coisa
+    const qty = Math.trunc(Number(f.stock_qty));
+    const imeis = control === 'imei' ? parseImeis() : [];
+    if (control === 'quantidade' && (!Number.isFinite(qty) || qty < 0)) return toast('Informe uma quantidade válida (0 ou mais).', true);
+    const bad = imeis.filter((i) => i.length !== 15);
+    if (bad.length) return toast(`IMEI(s) inválido(s): ${bad.join(', ')}`, true);
+
+    const btn = $('button[type=submit]', form);
+    btn.disabled = true;
     try {
+      let id = p.id;
       if (isNew) {
-        row.control = f.control;
-        const created = await q(sb.from('products').insert(row).select('id').single());
-        const qty = Number(f.initial_qty) || 0;
-        if (row.control === 'quantidade' && qty > 0) {
-          await q(sb.from('stock_movements').insert({ product_id: created.id, type: 'entrada', quantity: qty, unit_cost: row.default_cost, notes: 'Estoque inicial' }));
-        }
+        row.control = control;
+        id = (await q(sb.from('products').insert(row).select('id').single())).id;
       } else {
-        await q(sb.from('products').update(row).eq('id', p.id));
+        await q(sb.from('products').update(row).eq('id', id));
       }
-      toast('Produto salvo.');
+
+      if (control === 'quantidade' && (isNew ? qty > 0 : qty !== originalQty)) {
+        await setProductStock(id, qty);
+      }
+      if (control === 'imei' && imeis.length) {
+        const cost = f.unit_cost.trim() ? toNum(f.unit_cost) : row.default_cost;
+        try {
+          await q(sb.from('product_units').insert(imeis.map((imei) => ({ product_id: id, imei, cost }))));
+        } catch (e) {
+          throw e.code === '23505' ? new Error('Algum desses IMEIs já está cadastrado. Nenhum IMEI foi adicionado.') : e;
+        }
+      }
+      toast(isNew ? 'Produto cadastrado.' : 'Produto atualizado.');
       d.close();
       route();
-    } catch (e) { fail(e); }
+    } catch (e) {
+      fail(e);
+    } finally {
+      btn.disabled = false;
+    }
   });
 
   $('#del', d)?.addEventListener('click', async () => {
