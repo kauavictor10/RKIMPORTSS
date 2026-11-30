@@ -1,0 +1,1188 @@
+// RK Imports — plataforma de gestão (front-end estático, sem build)
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+
+// Links de convite/recuperação chegam com #...type=invite|recovery.
+// Captura antes do supabase-js limpar a URL, para pedir a definição de senha.
+const AUTH_LINK_TYPE = (/type=(invite|recovery)/.exec(location.hash) || [])[1] || null;
+
+const sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+const state = {
+  session: null,
+  owners: [],
+  me: null,
+  needPassword: !!AUTH_LINK_TYPE,
+  view: null,
+};
+
+// Filtros compartilhados entre telas (período + responsável).
+const filters = { period: 'mes', from: '', to: '', seller: '' };
+
+// ---------------------------------------------------------------------
+// Utilitários
+// ---------------------------------------------------------------------
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const brlFmt = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+const brl = (v) => brlFmt.format(Number(v || 0));
+const numFmt = new Intl.NumberFormat('pt-BR');
+const num = (v) => numFmt.format(Number(v || 0));
+const pct = (a, b) => (Number(b) ? `${(Number(a) / Number(b) * 100).toFixed(1).replace('.', ',')}%` : '—');
+const toNum = (v) => { const n = parseFloat(String(v ?? '').replace(',', '.')); return Number.isFinite(n) ? n : 0; };
+const fmtDate = (v) => (v ? new Date(v.length === 10 ? v + 'T12:00:00' : v).toLocaleDateString('pt-BR') : '—');
+const fmtDateTime = (v) => (v ? new Date(v).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '—');
+const pad = (n) => String(n).padStart(2, '0');
+const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const localDateTimeInput = (d) => `${isoDate(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const signClass = (v) => (Number(v) < 0 ? 'neg' : Number(v) > 0 ? 'pos' : '');
+
+function ownerName(id) {
+  return state.owners.find((o) => o.user_id === id)?.display_name || (id ? 'Usuário removido' : '—');
+}
+
+async function q(promise) {
+  const { data, error } = await promise;
+  if (error) throw error;
+  return data;
+}
+
+let toastTimer;
+function toast(msg, isError = false) {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.className = 'toast' + (isError ? ' error' : '');
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (el.hidden = true), isError ? 6000 : 3000);
+}
+const fail = (e) => { console.error(e); toast(e?.message || String(e), true); };
+
+function dialog(html) {
+  const d = document.createElement('dialog');
+  d.innerHTML = html;
+  document.body.appendChild(d);
+  d.addEventListener('close', () => d.remove());
+  d.addEventListener('click', (ev) => { if (ev.target.matches('[data-close]')) d.close(); });
+  d.showModal();
+  return d;
+}
+
+const formData = (form) => Object.fromEntries(new FormData(form).entries());
+
+// ---------------------------------------------------------------------
+// Rótulos
+// ---------------------------------------------------------------------
+const PAYMENT = {
+  pix: 'Pix', dinheiro: 'Dinheiro', debito: 'Débito', credito: 'Crédito', boleto: 'Boleto',
+  transferencia: 'Transferência', misto: 'Misto', outro: 'Outro',
+};
+const UNIT_STATUS = {
+  em_estoque: 'Em estoque', vendido: 'Vendido', reservado: 'Reservado', defeito: 'Defeito',
+  devolvido_fornecedor: 'Devolvido ao fornecedor',
+};
+const MOV_TYPE = { entrada: 'Entrada', saida_venda: 'Saída (venda)', estorno_venda: 'Estorno (venda)', ajuste: 'Ajuste', perda: 'Perda' };
+const CATEGORIES = ['smartphone', 'acessório', 'tablet', 'smartwatch', 'áudio', 'computador', 'outro'];
+const OPERATION = {
+  venda_registrada: 'Venda registrada', venda_editada: 'Venda editada', venda_cancelada: 'Venda cancelada',
+  item_venda_adicionado: 'Item de venda adicionado', item_venda_editado: 'Item de venda editado',
+  item_venda_cancelado: 'Item de venda cancelado',
+  produto_cadastrado: 'Produto cadastrado', produto_editado: 'Produto editado', produto_excluido: 'Produto excluído',
+  imei_cadastrado: 'IMEI cadastrado (entrada)', imei_editado: 'IMEI editado',
+  estoque_entrada: 'Estoque: entrada', estoque_saida_venda: 'Estoque: saída por venda',
+  estoque_estorno_venda: 'Estoque: estorno de venda', estoque_ajuste: 'Estoque: ajuste', estoque_perda: 'Estoque: perda',
+  despesa_registrada: 'Despesa registrada', despesa_editada: 'Despesa editada', despesa_cancelada: 'Despesa cancelada',
+  despesa_excluida: 'Despesa excluída',
+  cliente_cadastrado: 'Cliente cadastrado', cliente_editado: 'Cliente editado', cliente_excluido: 'Cliente excluído',
+};
+const opLabel = (op) => OPERATION[op] || (op?.startsWith('imei_status_') ? `IMEI → ${UNIT_STATUS[op.slice(12)] || op.slice(12)}` : op);
+const options = (map, selected) => Object.entries(map).map(([v, l]) => `<option value="${esc(v)}" ${v === selected ? 'selected' : ''}>${esc(l)}</option>`).join('');
+const ownerOptions = (selected, withAll = false) =>
+  (withAll ? `<option value="">Todos os proprietários</option>` : '') +
+  state.owners.map((o) => `<option value="${o.user_id}" ${o.user_id === selected ? 'selected' : ''}>${esc(o.display_name)}</option>`).join('');
+
+// ---------------------------------------------------------------------
+// Período
+// ---------------------------------------------------------------------
+const PERIODS = { hoje: 'Hoje', '7d': 'Últimos 7 dias', '30d': 'Últimos 30 dias', mes: 'Este mês', mes_ant: 'Mês anterior', ano: 'Este ano', custom: 'Personalizado' };
+
+function periodRange() {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const add = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+  const parse = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+  switch (filters.period) {
+    case 'hoje': return [today, add(today, 1)];
+    case '7d': return [add(today, -6), add(today, 1)];
+    case '30d': return [add(today, -29), add(today, 1)];
+    case 'mes_ant': return [new Date(now.getFullYear(), now.getMonth() - 1, 1), new Date(now.getFullYear(), now.getMonth(), 1)];
+    case 'ano': return [new Date(now.getFullYear(), 0, 1), new Date(now.getFullYear() + 1, 0, 1)];
+    case 'custom': {
+      const from = filters.from ? parse(filters.from) : today;
+      const to = filters.to ? parse(filters.to) : from;
+      return [from, add(to, 1)];
+    }
+    default: return [new Date(now.getFullYear(), now.getMonth(), 1), new Date(now.getFullYear(), now.getMonth() + 1, 1)];
+  }
+}
+
+function filtersHtml({ seller = true } = {}) {
+  const custom = filters.period === 'custom';
+  return `
+    <label>Período<select data-f="period">${options(PERIODS, filters.period)}</select></label>
+    <label ${custom ? '' : 'hidden'}>De<input type="date" data-f="from" value="${esc(filters.from)}"></label>
+    <label ${custom ? '' : 'hidden'}>Até<input type="date" data-f="to" value="${esc(filters.to)}"></label>
+    ${seller ? `<label>Responsável<select data-f="seller">${ownerOptions(filters.seller, true)}</select></label>` : ''}`;
+}
+
+function bindFilters(root, onChange) {
+  root.addEventListener('change', (ev) => {
+    const key = ev.target.dataset?.f;
+    if (!key) return;
+    filters[key] = ev.target.value;
+    if (key === 'period') {
+      if (filters.period === 'custom' && !filters.from) {
+        const [f, t] = [new Date(), new Date()];
+        f.setDate(1);
+        filters.from = isoDate(f); filters.to = isoDate(t);
+        $$('[data-f="from"]', root).forEach((i) => (i.value = filters.from));
+        $$('[data-f="to"]', root).forEach((i) => (i.value = filters.to));
+      }
+      $$('[data-f="from"], [data-f="to"]', root).forEach((i) => (i.closest('label').hidden = filters.period !== 'custom'));
+    }
+    onChange();
+  });
+}
+
+// ---------------------------------------------------------------------
+// Autenticação
+// ---------------------------------------------------------------------
+function renderLogin(msg = '') {
+  $('#app').innerHTML = `
+    <div class="login">
+      <div class="card">
+        <h1>RK Imports</h1>
+        <p class="muted">Acesso restrito aos proprietários.</p>
+        <form id="login-form">
+          <label>E-mail<input type="email" name="email" required autocomplete="username"></label>
+          <label>Senha<input type="password" name="password" required autocomplete="current-password"></label>
+          <button class="primary" type="submit">Entrar</button>
+          <button type="button" id="forgot">Esqueci minha senha</button>
+          <p class="neg">${esc(msg)}</p>
+        </form>
+      </div>
+    </div>`;
+  $('#login-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const { email, password } = formData(ev.target);
+    const { data, error } = await sb.auth.signInWithPassword({ email, password });
+    if (error) return renderLogin('E-mail ou senha inválidos.');
+    state.session = data.session;
+    afterAuth();
+  });
+  $('#forgot').addEventListener('click', async () => {
+    const email = $('#login-form [name=email]').value.trim();
+    if (!email) return toast('Digite seu e-mail primeiro.', true);
+    const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+    if (error) return fail(error);
+    toast('Se o e-mail for de um proprietário, você receberá um link para criar nova senha.');
+  });
+}
+
+function renderSetPassword() {
+  $('#app').innerHTML = `
+    <div class="login">
+      <div class="card">
+        <h1>Defina sua senha</h1>
+        <p class="muted">${esc(state.session?.user?.email || '')}</p>
+        <form id="pw-form">
+          <label>Nova senha<input type="password" name="p1" minlength="8" required autocomplete="new-password"></label>
+          <label>Repita a senha<input type="password" name="p2" minlength="8" required autocomplete="new-password"></label>
+          <button class="primary" type="submit">Salvar senha</button>
+        </form>
+      </div>
+    </div>`;
+  $('#pw-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const { p1, p2 } = formData(ev.target);
+    if (p1 !== p2) return toast('As senhas não conferem.', true);
+    const { error } = await sb.auth.updateUser({ password: p1 });
+    if (error) return fail(error);
+    state.needPassword = false;
+    toast('Senha definida.');
+    afterAuth();
+  });
+}
+
+function renderNotAuthorized() {
+  $('#app').innerHTML = `
+    <div class="login"><div class="card">
+      <h1>Acesso não autorizado</h1>
+      <p>O usuário <b>${esc(state.session.user.email)}</b> não é um dos proprietários da RK Imports.</p>
+      <button id="out">Sair</button>
+    </div></div>`;
+  $('#out').addEventListener('click', () => sb.auth.signOut());
+}
+
+async function afterAuth() {
+  try {
+    if (!state.session) return renderLogin();
+    if (state.needPassword) return renderSetPassword();
+    const isOwner = await q(sb.rpc('is_owner'));
+    if (!isOwner) return renderNotAuthorized();
+    state.owners = await q(sb.from('owners').select('user_id, display_name, email').order('created_at'));
+    state.me = state.owners.find((o) => o.user_id === state.session.user.id);
+    renderShell();
+    subscribeRealtime();
+    if (!location.hash.startsWith('#/')) location.hash = '#/dashboard';
+    else route();
+  } catch (e) {
+    fail(e);
+  }
+}
+
+// ---------------------------------------------------------------------
+// Layout e rotas
+// ---------------------------------------------------------------------
+const ROUTES = {
+  dashboard: ['Dashboard', viewDashboard],
+  'nova-venda': ['Nova venda', viewNewSale],
+  vendas: ['Vendas', viewSales],
+  estoque: ['Estoque', viewStock],
+  despesas: ['Despesas', viewExpenses],
+  clientes: ['Clientes', viewCustomers],
+  auditoria: ['Auditoria', viewAudit],
+};
+
+function renderShell() {
+  $('#app').innerHTML = `
+    <div class="layout">
+      <nav class="side">
+        <div class="brand">RK Imports</div>
+        ${Object.entries(ROUTES).map(([k, [label]]) => `<a href="#/${k}" data-route="${k}">${label}</a>`).join('')}
+        <div class="who">
+          Logado como <b>${esc(state.me?.display_name)}</b><br>
+          <span class="muted">${esc(state.session.user.email)}</span><br>
+          <button class="small" id="logout" style="margin-top:8px">Sair</button>
+        </div>
+      </nav>
+      <main id="view"></main>
+    </div>`;
+  $('#logout').addEventListener('click', () => sb.auth.signOut());
+}
+
+let routeSeq = 0;
+async function route() {
+  const key = (location.hash.match(/^#\/([\w-]+)/) || [])[1] || 'dashboard';
+  const [, fn] = ROUTES[key] || ROUTES.dashboard;
+  $$('nav.side a').forEach((a) => a.classList.toggle('active', a.dataset.route === key));
+  const main = $('#view');
+  if (!main) return;
+  const seq = ++routeSeq;
+  const fresh = main.cloneNode(false); // remove listeners da tela anterior
+  main.replaceWith(fresh);
+  fresh.innerHTML = '<p class="loading">Carregando…</p>';
+  state.view = null;
+  try {
+    const v = await fn(fresh);
+    if (seq === routeSeq) state.view = v || null;
+  } catch (e) {
+    fail(e);
+  }
+}
+
+// Realtime: qualquer alteração feita por um sócio atualiza a tela do outro.
+let refreshTimer;
+function subscribeRealtime() {
+  const ch = sb.channel('rk-db-changes');
+  for (const table of ['sales', 'sale_items', 'products', 'product_units', 'stock_movements', 'expenses']) {
+    ch.on('postgres_changes', { event: '*', schema: 'public', table }, () => {
+      clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => state.view?.refresh?.().catch(fail), 700);
+    });
+  }
+  ch.subscribe();
+}
+
+// ---------------------------------------------------------------------
+// Dashboard
+// ---------------------------------------------------------------------
+async function viewDashboard(el) {
+  el.innerHTML = `
+    <div class="row"><h1>Dashboard</h1><span class="spacer"></span><span class="chip ok" title="Atualiza sozinho quando qualquer sócio registra algo">● ao vivo</span></div>
+    <div class="toolbar">${filtersHtml()}</div>
+    <div id="dash"><p class="loading">Carregando…</p></div>`;
+  bindFilters(el, () => load().catch(fail));
+
+  async function load() {
+    const [from, to] = periodRange();
+    const d = await q(sb.rpc('dashboard_summary', { p_from: from.toISOString(), p_to: to.toISOString(), p_seller: filters.seller || null }));
+    const st = d.stock || {};
+    const maxOwner = Math.max(1, ...d.by_owner.map((o) => Number(o.revenue)));
+    const maxTop = Math.max(1, ...d.top_products.map((p) => Number(p.qty)));
+    const maxDay = Math.max(1, ...d.by_day.map((x) => Number(x.revenue)));
+
+    $('#dash', el).innerHTML = `
+      <div class="grid kpis">
+        ${kpi('Faturamento', brl(d.revenue), `${num(d.sales_count)} venda(s)`)}
+        ${kpi('Lucro bruto', brl(d.gross_profit), `margem ${pct(d.gross_profit, d.revenue)}`, signClass(d.gross_profit))}
+        ${kpi('Lucro líquido estimado', brl(d.net_profit), 'bruto − taxas − despesas', signClass(d.net_profit))}
+        ${kpi('Quantidade de vendas', num(d.sales_count))}
+        ${kpi('Ticket médio', brl(d.avg_ticket))}
+        ${kpi('Despesas', brl(d.expenses), `taxas: ${brl(d.fees)}`)}
+        ${kpi('Estoque (unidades)', num(st.units), `${num(st.smartphones)} smartphones · ${num(st.accessories)} acessórios`)}
+        ${kpi('Estoque (valor de custo)', brl(st.cost_value), `venda estimada: ${brl(st.price_value)}`)}
+      </div>
+
+      <div class="card">
+        <h2>Desempenho por proprietário</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Proprietário</th><th class="num">Vendas</th><th class="num">Faturamento</th><th class="num">Ticket médio</th>
+            <th class="num">Lucro bruto</th><th class="num">Taxas</th><th class="num">Despesas</th><th class="num">Lucro líquido</th><th style="width:25%"></th></tr></thead>
+          <tbody>${d.by_owner.map((o) => {
+            const net = Number(o.gross_profit) - Number(o.fees) - Number(o.expenses);
+            return `<tr>
+              <td><b>${esc(o.display_name)}</b></td>
+              <td class="num">${num(o.sales_count)}</td>
+              <td class="num">${brl(o.revenue)}</td>
+              <td class="num">${o.sales_count ? brl(o.revenue / o.sales_count) : '—'}</td>
+              <td class="num">${brl(o.gross_profit)}</td>
+              <td class="num">${brl(o.fees)}</td>
+              <td class="num">${brl(o.expenses)}</td>
+              <td class="num ${signClass(net)}">${brl(net)}</td>
+              <td><div class="bars"><div class="track"><div class="fill" style="width:${(Number(o.revenue) / maxOwner) * 100}%"></div></div></div></td>
+            </tr>`;
+          }).join('')}</tbody>
+        </table></div>
+      </div>
+
+      <div class="grid two">
+        <div class="card">
+          <h2>Produtos mais vendidos</h2>
+          ${d.top_products.length ? `<div class="bars">${d.top_products.map((p) => `
+            <div class="bar-row" title="${esc(p.name)} — ${brl(p.revenue)} · lucro ${brl(p.profit)}">
+              <span class="name">${esc(p.name)}</span>
+              <div class="track"><div class="fill alt" style="width:${(Number(p.qty) / maxTop) * 100}%"></div></div>
+              <span class="num">${num(p.qty)} un · ${brl(p.revenue)}</span>
+            </div>`).join('')}</div>` : '<p class="muted">Nenhuma venda no período.</p>'}
+        </div>
+        <div class="card">
+          <h2>Faturamento por dia</h2>
+          ${d.by_day.length ? `<div class="cols">${d.by_day.map((x) => `<div class="col" style="height:${(Number(x.revenue) / maxDay) * 100}%" title="${fmtDate(x.day)}: ${brl(x.revenue)} (${x.sales_count} venda(s))"></div>`).join('')}</div>
+            <div class="row muted" style="font-size:12px;margin-top:4px"><span>${fmtDate(d.by_day[0].day)}</span><span class="spacer"></span><span>${fmtDate(d.by_day[d.by_day.length - 1].day)}</span></div>`
+            : '<p class="muted">Sem vendas no período.</p>'}
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Estoque baixo</h2>
+        ${st.low?.length ? `<table><thead><tr><th>Produto</th><th class="num">Disponível</th><th class="num">Mínimo</th></tr></thead><tbody>
+          ${st.low.map((l) => `<tr><td>${esc(l.name)}</td><td class="num neg">${num(l.available)}</td><td class="num">${num(l.min_stock)}</td></tr>`).join('')}
+        </tbody></table>` : '<p class="muted">Nenhum produto abaixo do mínimo.</p>'}
+      </div>`;
+  }
+
+  await load();
+  return { refresh: load };
+}
+
+function kpi(label, value, sub = '', cls = '') {
+  return `<div class="kpi"><div class="label">${esc(label)}</div><div class="value ${cls}">${value}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div>`;
+}
+
+// ---------------------------------------------------------------------
+// Nova venda (vários itens)
+// ---------------------------------------------------------------------
+async function viewNewSale(el) {
+  let products = [];
+  let units = [];
+  let items = [];
+
+  async function loadCatalog() {
+    [products, units] = await Promise.all([
+      q(sb.from('v_stock').select('id, name, control, default_cost, default_price, available').eq('active', true).order('name')),
+      q(sb.from('product_units').select('id, product_id, imei, cost').eq('status', 'em_estoque').order('imei')),
+    ]);
+  }
+  await loadCatalog();
+
+  const product = (id) => products.find((p) => p.id === id);
+  const unit = (id) => units.find((u) => u.id === id);
+  const newItem = () => ({ product_id: '', unit_id: '', quantity: 1, unit_price: 0, unit_cost: 0, discount: 0 });
+  items = [newItem()];
+
+  el.innerHTML = `
+    <h1>Nova venda</h1>
+    <form id="sale-form">
+      <div class="card">
+        <div class="form">
+          <label>Data e hora<input type="datetime-local" name="sold_at" value="${localDateTimeInput(new Date())}" required></label>
+          <label>Cliente<input name="customer_name" placeholder="Nome do cliente"></label>
+          <label>Telefone<input name="customer_phone" placeholder="(85) 9…" inputmode="tel"></label>
+          <label>Forma de pagamento<select name="payment_method">${options(PAYMENT, 'pix')}</select></label>
+          <label>Parcelas<input type="number" name="installments" min="1" max="24" value="1"></label>
+          <label>Taxa (maquininha)<input name="fee" inputmode="decimal" value="0"></label>
+          <label>Desconto geral<input name="discount" inputmode="decimal" value="0"></label>
+          <label>Responsável<input value="${esc(state.me?.display_name)}" disabled title="Preenchido automaticamente com o usuário logado"></label>
+          <label class="wide">Observações<input name="notes"></label>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row" style="margin-bottom:8px">
+          <h2 style="margin:0">Itens</h2><span class="spacer"></span>
+          <input id="imei-quick" placeholder="Bipar/digitar IMEI para adicionar" inputmode="numeric" style="min-width:260px">
+          <button type="button" id="add-item">+ Item</button>
+        </div>
+        <div class="table-wrap"><table class="items-table">
+          <thead><tr><th style="min-width:200px">Produto</th><th style="min-width:170px">IMEI</th><th>Qtd</th><th>Preço un.</th><th>Custo un.</th><th>Desconto</th>
+            <th class="num">Total</th><th class="num">Lucro</th><th></th></tr></thead>
+          <tbody id="items"></tbody>
+        </table></div>
+        <div class="totals" id="totals" style="margin-top:12px"></div>
+      </div>
+      <div class="row"><span class="spacer"></span><button class="primary" type="submit" id="save-sale">Registrar venda</button></div>
+    </form>`;
+
+  const form = $('#sale-form', el);
+
+  function itemCalc(it) {
+    const gross = toNum(it.quantity) * toNum(it.unit_price);
+    const total = gross - toNum(it.discount);
+    const profit = total - toNum(it.quantity) * toNum(it.unit_cost);
+    return { gross, total, profit, cost: toNum(it.quantity) * toNum(it.unit_cost) };
+  }
+
+  function renderItems() {
+    const chosen = new Set(items.map((i) => i.unit_id).filter(Boolean));
+    $('#items', el).innerHTML = items.map((it, i) => {
+      const p = product(it.product_id);
+      const isImei = p?.control === 'imei';
+      const unitOpts = isImei ? units.filter((u) => u.product_id === p.id && (!chosen.has(u.id) || u.id === it.unit_id)) : [];
+      const c = itemCalc(it);
+      return `<tr data-i="${i}">
+        <td><select data-k="product_id"><option value="">Selecione…</option>${products.map((pp) =>
+          `<option value="${pp.id}" ${pp.id === it.product_id ? 'selected' : ''} ${pp.available <= 0 ? 'disabled' : ''}>${esc(pp.name)} (${pp.available})</option>`).join('')}</select></td>
+        <td>${isImei ? `<select data-k="unit_id"><option value="">IMEI…</option>${unitOpts.map((u) => `<option value="${u.id}" ${u.id === it.unit_id ? 'selected' : ''}>${u.imei}</option>`).join('')}</select>` : '<span class="muted">—</span>'}</td>
+        <td><input data-k="quantity" type="number" min="1" value="${it.quantity}" ${isImei ? 'disabled' : ''} style="width:70px"></td>
+        <td><input data-k="unit_price" inputmode="decimal" value="${it.unit_price}" style="width:100px"></td>
+        <td><input data-k="unit_cost" inputmode="decimal" value="${it.unit_cost}" style="width:100px"></td>
+        <td><input data-k="discount" inputmode="decimal" value="${it.discount}" style="width:90px"></td>
+        <td class="num" data-c="total">${brl(c.total)}</td>
+        <td class="num ${signClass(c.profit)}" data-c="profit">${brl(c.profit)}</td>
+        <td><button type="button" class="small danger" data-remove="${i}" title="Remover">✕</button></td>
+      </tr>`;
+    }).join('');
+    renderTotals();
+  }
+
+  function renderTotals() {
+    const sums = items.reduce((a, it) => { const c = itemCalc(it); a.gross += c.gross; a.itemsDisc += toNum(it.discount); a.cost += c.cost; return a; }, { gross: 0, itemsDisc: 0, cost: 0 });
+    const disc = toNum(form.discount.value);
+    const fee = toNum(form.fee.value);
+    const total = sums.gross - sums.itemsDisc - disc;
+    const gp = total - sums.cost;
+    $('#totals', el).innerHTML = `
+      <span>Subtotal</span><span class="right">${brl(sums.gross)}</span>
+      <span>Descontos nos itens</span><span class="right">− ${brl(sums.itemsDisc)}</span>
+      <span>Desconto geral</span><span class="right">− ${brl(disc)}</span>
+      <span class="big">Total</span><span class="right big">${brl(total)}</span>
+      <span>Custo</span><span class="right">${brl(sums.cost)}</span>
+      <span>Lucro bruto</span><span class="right ${signClass(gp)}">${brl(gp)}</span>
+      <span>Taxa</span><span class="right">− ${brl(fee)}</span>
+      <span><b>Lucro da venda</b></span><span class="right ${signClass(gp - fee)}"><b>${brl(gp - fee)}</b></span>`;
+  }
+
+  el.addEventListener('change', (ev) => {
+    const tr = ev.target.closest('tr[data-i]');
+    const k = ev.target.dataset.k;
+    if (!tr || !k) return;
+    const it = items[Number(tr.dataset.i)];
+    if (k === 'product_id') {
+      const p = product(ev.target.value);
+      Object.assign(it, newItem(), { product_id: ev.target.value, unit_price: p?.default_price ?? 0, unit_cost: p?.default_cost ?? 0 });
+      renderItems();
+    } else if (k === 'unit_id') {
+      it.unit_id = ev.target.value;
+      const u = unit(it.unit_id);
+      if (u) it.unit_cost = u.cost;
+      renderItems();
+    }
+  });
+
+  el.addEventListener('input', (ev) => {
+    if (ev.target.name === 'discount' || ev.target.name === 'fee') return renderTotals();
+    const tr = ev.target.closest('tr[data-i]');
+    const k = ev.target.dataset.k;
+    if (!tr || !k || k === 'product_id' || k === 'unit_id') return;
+    const it = items[Number(tr.dataset.i)];
+    it[k] = ev.target.value;
+    const c = itemCalc(it);
+    $('[data-c=total]', tr).textContent = brl(c.total);
+    const pc = $('[data-c=profit]', tr);
+    pc.textContent = brl(c.profit);
+    pc.className = 'num ' + signClass(c.profit);
+    renderTotals();
+  });
+
+  el.addEventListener('click', (ev) => {
+    const rm = ev.target.dataset?.remove;
+    if (rm !== undefined) {
+      items.splice(Number(rm), 1);
+      if (!items.length) items.push(newItem());
+      renderItems();
+    }
+  });
+  $('#add-item', el).addEventListener('click', () => { items.push(newItem()); renderItems(); });
+
+  $('#imei-quick', el).addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter') return;
+    ev.preventDefault();
+    const imei = ev.target.value.replace(/\D/g, '');
+    const u = units.find((x) => x.imei === imei);
+    if (!u) return toast('IMEI não encontrado no estoque disponível.', true);
+    if (items.some((i) => i.unit_id === u.id)) return toast('Este IMEI já está na venda.', true);
+    const p = product(u.product_id);
+    const blank = items.findIndex((i) => !i.product_id);
+    const it = { ...newItem(), product_id: p.id, unit_id: u.id, unit_price: p.default_price, unit_cost: u.cost };
+    if (blank >= 0) items[blank] = it; else items.push(it);
+    ev.target.value = '';
+    renderItems();
+  });
+
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const valid = items.filter((i) => i.product_id);
+    if (!valid.length) return toast('Adicione pelo menos um item.', true);
+    for (const it of valid) {
+      if (product(it.product_id)?.control === 'imei' && !it.unit_id) return toast(`Selecione o IMEI de "${product(it.product_id).name}".`, true);
+    }
+    const f = formData(form);
+    const btn = $('#save-sale', el);
+    btn.disabled = true;
+    try {
+      const saleId = await q(sb.rpc('create_sale', {
+        p_sale: { ...f, sold_at: new Date(f.sold_at).toISOString() },
+        p_items: valid.map((it) => ({
+          product_id: it.product_id, unit_id: it.unit_id || null, quantity: toNum(it.quantity) || 1,
+          unit_price: toNum(it.unit_price), unit_cost: toNum(it.unit_cost), discount: toNum(it.discount),
+        })),
+      }));
+      const sale = await q(sb.from('sales').select('number').eq('id', saleId).single());
+      toast(`Venda #${sale.number} registrada.`);
+      location.hash = '#/vendas';
+    } catch (e) {
+      fail(e);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  renderItems();
+  // Sem refresh automático aqui para não apagar a venda em digitação.
+  return null;
+}
+
+// ---------------------------------------------------------------------
+// Vendas
+// ---------------------------------------------------------------------
+async function viewSales(el) {
+  let status = 'concluida';
+  el.innerHTML = `
+    <div class="row"><h1>Vendas</h1><span class="spacer"></span><a href="#/nova-venda"><button class="primary">+ Nova venda</button></a></div>
+    <div class="toolbar">${filtersHtml()}
+      <label>Status<select id="st"><option value="concluida">Concluídas</option><option value="cancelada">Canceladas</option><option value="">Todas</option></select></label>
+    </div>
+    <div class="card table-wrap" id="list"><p class="loading">Carregando…</p></div>`;
+  bindFilters(el, () => load().catch(fail));
+  $('#st', el).addEventListener('change', (ev) => { status = ev.target.value; load().catch(fail); });
+
+  async function load() {
+    const [from, to] = periodRange();
+    let query = sb.from('v_sales').select('*').gte('sold_at', from.toISOString()).lt('sold_at', to.toISOString()).order('sold_at', { ascending: false }).limit(1000);
+    if (filters.seller) query = query.eq('seller_id', filters.seller);
+    if (status) query = query.eq('status', status);
+    const rows = await q(query);
+    const sum = rows.filter((r) => r.status === 'concluida').reduce((a, r) => { a.t += Number(r.total); a.p += Number(r.net_profit); return a; }, { t: 0, p: 0 });
+    $('#list', el).innerHTML = rows.length ? `
+      <table>
+        <thead><tr><th>#</th><th>Data</th><th>Cliente</th><th>Responsável</th><th>Pagamento</th><th class="num">Itens</th><th class="num">Total</th><th class="num">Lucro</th><th>Status</th></tr></thead>
+        <tbody>${rows.map((r) => `
+          <tr class="clickable ${r.status === 'cancelada' ? 'muted' : ''}" data-id="${r.id}">
+            <td>${r.number}</td><td>${fmtDateTime(r.sold_at)}</td><td>${esc(r.customer_display || '—')}</td>
+            <td>${esc(r.seller_name)}</td><td>${esc(PAYMENT[r.payment_method] || r.payment_method)}${r.installments > 1 ? ` ${r.installments}x` : ''}</td>
+            <td class="num">${r.items_count}</td><td class="num">${brl(r.total)}</td><td class="num ${signClass(r.net_profit)}">${brl(r.net_profit)}</td>
+            <td>${r.status === 'cancelada' ? '<span class="chip bad">Cancelada</span>' : '<span class="chip ok">Concluída</span>'}</td>
+          </tr>`).join('')}</tbody>
+        <tfoot><tr><th colspan="6">${rows.length} venda(s)</th><th class="num">${brl(sum.t)}</th><th class="num">${brl(sum.p)}</th><th></th></tr></tfoot>
+      </table>` : '<p class="muted">Nenhuma venda encontrada.</p>';
+  }
+
+  el.addEventListener('click', (ev) => {
+    const tr = ev.target.closest('tr[data-id]');
+    if (tr) openSale(tr.dataset.id, () => load().catch(fail));
+  });
+
+  await load();
+  return { refresh: load };
+}
+
+async function openSale(id, onChange) {
+  const [sale, items, history] = await Promise.all([
+    q(sb.from('v_sales').select('*').eq('id', id).single()),
+    q(sb.from('sale_items').select('*, products(name, control), product_units!sale_items_unit_id_fkey(imei)').eq('sale_id', id).order('created_at')),
+    q(sb.from('v_audit_log').select('happened_at, actor_name, operation, changed_fields, record_id').eq('table_name', 'sales').eq('record_id', id).order('happened_at')),
+  ]);
+  const locked = sale.status === 'cancelada';
+  const d = dialog(`
+    <div class="row"><h2 style="margin:0">Venda #${sale.number}</h2>
+      ${locked ? `<span class="chip bad">Cancelada em ${fmtDateTime(sale.canceled_at)} por ${esc(ownerName(sale.canceled_by))}</span>` : ''}
+      <span class="spacer"></span><button data-close>Fechar</button></div>
+    ${locked && sale.cancel_reason ? `<p>Motivo: ${esc(sale.cancel_reason)}</p>` : ''}
+    <p class="muted">Registrada por <b>${esc(ownerName(sale.created_by))}</b> em ${fmtDateTime(sale.created_at)}
+      · última alteração por <b>${esc(ownerName(sale.updated_by))}</b> em ${fmtDateTime(sale.updated_at)}</p>
+    <form id="sale-edit" class="form">
+      <label>Data e hora<input type="datetime-local" name="sold_at" value="${localDateTimeInput(new Date(sale.sold_at))}" ${locked ? 'disabled' : ''}></label>
+      <label>Responsável<select name="seller_id" ${locked ? 'disabled' : ''}>${ownerOptions(sale.seller_id)}</select></label>
+      <label>Cliente<input name="customer_name" value="${esc(sale.customer_name || sale.customer_display || '')}" ${locked ? 'disabled' : ''}></label>
+      <label>Pagamento<select name="payment_method" ${locked ? 'disabled' : ''}>${options(PAYMENT, sale.payment_method)}</select></label>
+      <label>Parcelas<input type="number" name="installments" min="1" max="24" value="${sale.installments}" ${locked ? 'disabled' : ''}></label>
+      <label>Taxa<input name="fee" inputmode="decimal" value="${sale.fee}" ${locked ? 'disabled' : ''}></label>
+      <label>Desconto geral<input name="discount" inputmode="decimal" value="${sale.discount}" ${locked ? 'disabled' : ''}></label>
+      <label class="wide">Observações<input name="notes" value="${esc(sale.notes || '')}" ${locked ? 'disabled' : ''}></label>
+      ${locked ? '' : '<div class="wide row"><button class="primary" type="submit">Salvar alterações</button></div>'}
+    </form>
+    <h2 style="margin-top:16px">Itens</h2>
+    <div class="table-wrap"><table class="items-table">
+      <thead><tr><th>Produto</th><th>IMEI</th><th>Qtd</th><th>Preço un.</th><th>Custo un.</th><th>Desconto</th><th class="num">Total</th><th class="num">Lucro</th><th></th></tr></thead>
+      <tbody>${items.map((it) => {
+        const ro = locked || it.canceled;
+        return `<tr data-item="${it.id}" class="${it.canceled ? 'muted' : ''}">
+          <td>${esc(it.products?.name)}</td><td>${esc(it.product_units?.imei || '—')}</td>
+          <td><input data-k="quantity" type="number" min="1" value="${it.quantity}" ${ro || it.products?.control === 'imei' ? 'disabled' : ''} style="width:64px"></td>
+          <td><input data-k="unit_price" inputmode="decimal" value="${it.unit_price}" ${ro ? 'disabled' : ''} style="width:90px"></td>
+          <td><input data-k="unit_cost" inputmode="decimal" value="${it.unit_cost}" ${ro ? 'disabled' : ''} style="width:90px"></td>
+          <td><input data-k="discount" inputmode="decimal" value="${it.discount}" ${ro ? 'disabled' : ''} style="width:80px"></td>
+          <td class="num">${brl(it.total)}</td><td class="num ${signClass(it.profit)}">${brl(it.profit)}</td>
+          <td class="row">${ro ? (it.canceled ? '<span class="chip bad">cancelado</span>' : '') :
+            `<button class="small" data-save-item>Salvar</button><button class="small danger" data-cancel-item>Cancelar item</button>`}</td>
+        </tr>`;
+      }).join('')}</tbody>
+    </table></div>
+    <div class="totals" style="margin-top:12px">
+      <span>Total</span><span class="right"><b>${brl(sale.total)}</b></span>
+      <span>Custo</span><span class="right">${brl(sale.cost_total)}</span>
+      <span>Lucro bruto</span><span class="right">${brl(sale.gross_profit)}</span>
+      <span>Lucro (após taxa)</span><span class="right ${signClass(sale.net_profit)}">${brl(sale.net_profit)}</span>
+    </div>
+    <h2 style="margin-top:16px">Histórico</h2>
+    <ul>${history.map((h) => `<li>${fmtDateTime(h.happened_at)} — <b>${esc(h.actor_name || '—')}</b>: ${esc(opLabel(h.operation))}${h.changed_fields?.length ? ` <span class="muted">(${esc(h.changed_fields.join(', '))})</span>` : ''}</li>`).join('')}</ul>
+    ${locked ? '' : '<div class="row" style="margin-top:16px"><span class="spacer"></span><button class="danger" id="cancel-sale">Cancelar venda (devolve ao estoque)</button></div>'}
+  `);
+
+  const reopen = async () => { d.close(); onChange?.(); await openSale(id, onChange).catch(fail); };
+
+  $('#sale-edit', d)?.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const f = formData(ev.target);
+    try {
+      await q(sb.from('sales').update({
+        sold_at: new Date(f.sold_at).toISOString(), seller_id: f.seller_id, customer_name: f.customer_name || null,
+        payment_method: f.payment_method, installments: Number(f.installments) || 1,
+        fee: toNum(f.fee), discount: toNum(f.discount), notes: f.notes || null,
+      }).eq('id', id));
+      toast('Venda atualizada.');
+      await reopen();
+    } catch (e) { fail(e); }
+  });
+
+  d.addEventListener('click', async (ev) => {
+    const tr = ev.target.closest('tr[data-item]');
+    try {
+      if (ev.target.matches('[data-save-item]')) {
+        const val = (k) => $(`[data-k=${k}]`, tr).value;
+        await q(sb.from('sale_items').update({
+          quantity: Number(val('quantity')) || 1, unit_price: toNum(val('unit_price')),
+          unit_cost: toNum(val('unit_cost')), discount: toNum(val('discount')),
+        }).eq('id', tr.dataset.item));
+        toast('Item atualizado.');
+        await reopen();
+      } else if (ev.target.matches('[data-cancel-item]')) {
+        if (!confirm('Cancelar este item? O produto volta para o estoque.')) return;
+        await q(sb.from('sale_items').update({ canceled: true }).eq('id', tr.dataset.item));
+        toast('Item cancelado.');
+        await reopen();
+      } else if (ev.target.id === 'cancel-sale') {
+        const reason = prompt('Motivo do cancelamento:');
+        if (reason === null) return;
+        await q(sb.from('sales').update({ status: 'cancelada', cancel_reason: reason || null }).eq('id', id));
+        toast('Venda cancelada e estoque devolvido.');
+        await reopen();
+      }
+    } catch (e) { fail(e); }
+  });
+}
+
+// ---------------------------------------------------------------------
+// Estoque
+// ---------------------------------------------------------------------
+async function viewStock(el) {
+  let tab = 'produtos';
+  el.innerHTML = `
+    <h1>Estoque</h1>
+    <div class="tabs">
+      <button data-tab="produtos" class="active">Produtos</button>
+      <button data-tab="entrada">Entrada / ajuste</button>
+      <button data-tab="imeis">IMEIs</button>
+      <button data-tab="movs">Movimentações</button>
+    </div>
+    <div id="tab"></div>`;
+
+  $$('.tabs button', el).forEach((b) => b.addEventListener('click', () => {
+    tab = b.dataset.tab;
+    $$('.tabs button', el).forEach((x) => x.classList.toggle('active', x === b));
+    load().catch(fail);
+  }));
+
+  async function load() {
+    const fn = { produtos: tabProducts, entrada: tabEntry, imeis: tabUnits, movs: tabMovements }[tab];
+    // Troca o contêiner da aba para descartar os listeners da aba anterior.
+    const old = $('#tab', el);
+    const fresh = old.cloneNode(false);
+    old.replaceWith(fresh);
+    await fn(fresh);
+  }
+
+  await load();
+  // Na aba de entrada não recarrega sozinho (formulário em edição).
+  return { refresh: () => (tab === 'entrada' ? Promise.resolve() : load()) };
+}
+
+async function tabProducts(box) {
+  const rows = await q(sb.from('v_stock').select('*').order('active', { ascending: false }).order('name'));
+  box.innerHTML = `
+    <div class="toolbar"><label>Buscar<input id="search" placeholder="Nome, marca, modelo…"></label>
+      <span class="spacer"></span><button class="primary" id="new-product">+ Novo produto</button></div>
+    <div class="card table-wrap"><table>
+      <thead><tr><th>Produto</th><th>Categoria</th><th>Controle</th><th class="num">Disponível</th><th class="num">Custo padrão</th><th class="num">Preço padrão</th><th class="num">Valor (custo)</th><th>Status</th></tr></thead>
+      <tbody>${rows.map((p) => `
+        <tr class="clickable ${p.active ? '' : 'muted'}" data-id="${p.id}" data-search="${esc([p.name, p.brand, p.model, p.category, p.sku].join(' ').toLowerCase())}">
+          <td><b>${esc(p.name)}</b> <span class="muted">${esc([p.storage, p.color, p.condition !== 'novo' ? p.condition : ''].filter(Boolean).join(' · '))}</span></td>
+          <td>${esc(p.category)}</td><td>${p.control === 'imei' ? '<span class="chip">IMEI</span>' : '<span class="chip">Quantidade</span>'}</td>
+          <td class="num ${p.min_stock > 0 && p.available <= p.min_stock ? 'neg' : ''}">${num(p.available)}</td>
+          <td class="num">${brl(p.default_cost)}</td><td class="num">${brl(p.default_price)}</td><td class="num">${brl(p.stock_cost_value)}</td>
+          <td>${p.active ? '<span class="chip ok">Ativo</span>' : '<span class="chip">Inativo</span>'}</td>
+        </tr>`).join('')}</tbody>
+    </table></div>`;
+  $('#search', box).addEventListener('input', (ev) => {
+    const s = ev.target.value.toLowerCase();
+    $$('tr[data-search]', box).forEach((tr) => (tr.hidden = !tr.dataset.search.includes(s)));
+  });
+  $('#new-product', box).addEventListener('click', () => productDialog(null));
+  box.addEventListener('click', (ev) => {
+    const tr = ev.target.closest('tr[data-id]');
+    if (tr) productDialog(rows.find((r) => r.id === tr.dataset.id));
+  });
+}
+
+function productDialog(p) {
+  const isNew = !p;
+  p = p || { control: 'imei', category: 'smartphone', condition: 'novo', default_cost: 0, default_price: 0, min_stock: 0, active: true };
+  const d = dialog(`
+    <div class="row"><h2 style="margin:0">${isNew ? 'Novo produto' : esc(p.name)}</h2><span class="spacer"></span><button data-close>Fechar</button></div>
+    ${isNew ? '' : `<p class="muted">Cadastrado por <b>${esc(ownerName(p.created_by))}</b> em ${fmtDateTime(p.created_at)} · última edição por <b>${esc(ownerName(p.updated_by))}</b> em ${fmtDateTime(p.updated_at)}</p>`}
+    <form class="form" id="pf">
+      <label class="wide">Nome<input name="name" required value="${esc(p.name || '')}" placeholder="iPhone 15 Pro 256GB Titânio"></label>
+      <label>Categoria<select name="category">${CATEGORIES.map((c) => `<option ${c === p.category ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
+      <label>Controle de estoque<select name="control" ${isNew ? '' : 'disabled'}>
+        <option value="imei" ${p.control === 'imei' ? 'selected' : ''}>Por IMEI (smartphone)</option>
+        <option value="quantidade" ${p.control === 'quantidade' ? 'selected' : ''}>Por quantidade (acessório)</option></select></label>
+      <label>Marca<input name="brand" value="${esc(p.brand || '')}"></label>
+      <label>Modelo<input name="model" value="${esc(p.model || '')}"></label>
+      <label>Armazenamento<input name="storage" value="${esc(p.storage || '')}"></label>
+      <label>Cor<input name="color" value="${esc(p.color || '')}"></label>
+      <label>Condição<select name="condition">${options({ novo: 'Novo', seminovo: 'Seminovo', usado: 'Usado' }, p.condition)}</select></label>
+      <label>SKU / código<input name="sku" value="${esc(p.sku || '')}"></label>
+      <label>Custo padrão<input name="default_cost" inputmode="decimal" value="${p.default_cost}"></label>
+      <label>Preço de venda padrão<input name="default_price" inputmode="decimal" value="${p.default_price}"></label>
+      <label>Estoque mínimo<input type="number" min="0" name="min_stock" value="${p.min_stock}"></label>
+      ${isNew ? `<label data-qty-only>Estoque inicial (quantidade)<input type="number" min="0" name="initial_qty" value="0"></label>` : ''}
+      <label>Status<select name="active"><option value="true" ${p.active ? 'selected' : ''}>Ativo</option><option value="false" ${p.active ? '' : 'selected'}>Inativo</option></select></label>
+      <label class="wide">Observações<input name="notes" value="${esc(p.notes || '')}"></label>
+      <div class="wide row"><button class="primary" type="submit">${isNew ? 'Cadastrar' : 'Salvar'}</button>
+        ${isNew ? '<span class="muted">Smartphones: depois de cadastrar, registre os IMEIs em "Entrada / ajuste".</span>' : ''}
+        <span class="spacer"></span>${isNew ? '' : '<button type="button" class="danger" id="del">Excluir</button>'}</div>
+    </form>`);
+  const form = $('#pf', d);
+  const toggleQty = () => { const l = $('[data-qty-only]', d); if (l) l.hidden = form.control.value !== 'quantidade'; };
+  form.control.addEventListener('change', toggleQty);
+  toggleQty();
+
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const f = formData(form);
+    const row = {
+      name: f.name.trim(), category: f.category, brand: f.brand || null, model: f.model || null, storage: f.storage || null,
+      color: f.color || null, condition: f.condition, sku: f.sku || null, default_cost: toNum(f.default_cost),
+      default_price: toNum(f.default_price), min_stock: Number(f.min_stock) || 0, active: f.active === 'true', notes: f.notes || null,
+    };
+    try {
+      if (isNew) {
+        row.control = f.control;
+        const created = await q(sb.from('products').insert(row).select('id').single());
+        const qty = Number(f.initial_qty) || 0;
+        if (row.control === 'quantidade' && qty > 0) {
+          await q(sb.from('stock_movements').insert({ product_id: created.id, type: 'entrada', quantity: qty, unit_cost: row.default_cost, notes: 'Estoque inicial' }));
+        }
+      } else {
+        await q(sb.from('products').update(row).eq('id', p.id));
+      }
+      toast('Produto salvo.');
+      d.close();
+      route();
+    } catch (e) { fail(e); }
+  });
+
+  $('#del', d)?.addEventListener('click', async () => {
+    if (!confirm('Excluir este produto? Só é possível se ele nunca teve estoque ou vendas. Caso contrário, marque como Inativo.')) return;
+    try {
+      await q(sb.from('products').delete().eq('id', p.id));
+      toast('Produto excluído.');
+      d.close();
+      route();
+    } catch (e) { fail(new Error('Não foi possível excluir (o produto já tem movimentações). Marque como Inativo.')); }
+  });
+}
+
+async function tabEntry(box) {
+  const products = await q(sb.from('products').select('id, name, control, default_cost').eq('active', true).order('name'));
+  box.innerHTML = `
+    <div class="card">
+      <form class="form" id="ef">
+        <label class="wide">Produto<select name="product_id" required><option value="">Selecione…</option>
+          ${products.map((p) => `<option value="${p.id}">${esc(p.name)} — ${p.control === 'imei' ? 'IMEI' : 'quantidade'}</option>`).join('')}</select></label>
+        <div class="wide" id="ef-fields"><p class="muted">Escolha um produto.</p></div>
+      </form>
+    </div>`;
+  const form = $('#ef', box);
+  const fields = $('#ef-fields', box);
+
+  form.product_id.addEventListener('change', () => {
+    const p = products.find((x) => x.id === form.product_id.value);
+    if (!p) { fields.innerHTML = '<p class="muted">Escolha um produto.</p>'; return; }
+    fields.innerHTML = p.control === 'imei' ? `
+      <div class="form">
+        <label class="wide">IMEIs (um por linha, 15 dígitos)<textarea name="imeis" required placeholder="356789012345678&#10;356789012345679"></textarea></label>
+        <label>Custo por unidade<input name="cost" inputmode="decimal" value="${p.default_cost}"></label>
+        <label>Saúde da bateria (%)<input type="number" name="battery_health" min="0" max="100"></label>
+        <label class="wide">Observações<input name="notes"></label>
+        <div class="wide"><button class="primary" type="submit">Dar entrada nos IMEIs</button></div>
+      </div>` : `
+      <div class="form">
+        <label>Tipo<select name="type"><option value="entrada">Entrada</option><option value="ajuste">Ajuste (+/−)</option><option value="perda">Perda</option></select></label>
+        <label>Quantidade<input type="number" name="quantity" required value="1"></label>
+        <label>Custo unitário<input name="unit_cost" inputmode="decimal" value="${p.default_cost}"></label>
+        <label class="wide">Observações<input name="notes"></label>
+        <div class="wide"><button class="primary" type="submit">Registrar movimentação</button></div>
+      </div>`;
+  });
+
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const f = formData(form);
+    const p = products.find((x) => x.id === f.product_id);
+    try {
+      if (p.control === 'imei') {
+        const imeis = [...new Set(f.imeis.split(/\s+/).map((s) => s.replace(/\D/g, '')).filter(Boolean))];
+        const bad = imeis.filter((i) => i.length !== 15);
+        if (bad.length) return toast(`IMEI(s) inválido(s): ${bad.join(', ')}`, true);
+        await q(sb.from('product_units').insert(imeis.map((imei) => ({
+          product_id: p.id, imei, cost: toNum(f.cost), battery_health: f.battery_health ? Number(f.battery_health) : null, notes: f.notes || null,
+        }))));
+        toast(`${imeis.length} unidade(s) adicionada(s) ao estoque.`);
+      } else {
+        let qty = Math.trunc(Number(f.quantity));
+        if (!qty) return toast('Informe a quantidade.', true);
+        if (f.type === 'entrada') qty = Math.abs(qty);
+        if (f.type === 'perda') qty = -Math.abs(qty);
+        await q(sb.from('stock_movements').insert({ product_id: p.id, type: f.type, quantity: qty, unit_cost: toNum(f.unit_cost), notes: f.notes || null }));
+        toast('Movimentação registrada.');
+      }
+      form.reset();
+      fields.innerHTML = '<p class="muted">Escolha um produto.</p>';
+    } catch (e) {
+      if (e.code === '23505') fail(new Error('Algum desses IMEIs já está cadastrado.'));
+      else fail(e);
+    }
+  });
+}
+
+async function tabUnits(box) {
+  box.innerHTML = `
+    <div class="toolbar">
+      <label>IMEI / produto<input id="us" placeholder="Buscar…"></label>
+      <label>Status<select id="ust"><option value="em_estoque">Em estoque</option><option value="">Todos</option>${options(UNIT_STATUS, '')}</select></label>
+    </div>
+    <div class="card table-wrap" id="ul"><p class="loading">Carregando…</p></div>`;
+  $('#ust', box).value = 'em_estoque';
+
+  async function load() {
+    let query = sb.from('product_units').select('*, products(name), sale_items!product_units_sale_item_fk(sale_id, sales(number))').order('created_at', { ascending: false }).limit(1000);
+    const st = $('#ust', box).value;
+    if (st) query = query.eq('status', st);
+    const rows = await q(query);
+    $('#ul', box).innerHTML = rows.length ? `<table>
+      <thead><tr><th>IMEI</th><th>Produto</th><th class="num">Custo</th><th>Bateria</th><th>Status</th><th>Venda</th><th>Entrada</th><th></th></tr></thead>
+      <tbody>${rows.map((u) => `
+        <tr data-id="${u.id}" data-search="${esc((u.imei + ' ' + (u.imei2 || '') + ' ' + (u.products?.name || '')).toLowerCase())}">
+          <td><code>${u.imei}</code></td><td>${esc(u.products?.name)}</td><td class="num">${brl(u.cost)}</td>
+          <td>${u.battery_health != null ? u.battery_health + '%' : '—'}</td>
+          <td>${u.status === 'vendido' ? '<span class="chip">Vendido</span>' : `<select data-status>${options(Object.fromEntries(Object.entries(UNIT_STATUS).filter(([k]) => k !== 'vendido')), u.status)}</select>`}</td>
+          <td>${u.sale_items?.sales?.number ? '#' + u.sale_items.sales.number : '—'}</td>
+          <td class="muted">${fmtDate(u.created_at)} · ${esc(ownerName(u.created_by))}</td>
+          <td></td>
+        </tr>`).join('')}</tbody></table>` : '<p class="muted">Nenhuma unidade.</p>';
+    filter();
+  }
+  function filter() {
+    const s = $('#us', box).value.toLowerCase().replace(/\s/g, '');
+    $$('tr[data-search]', box).forEach((tr) => (tr.hidden = s && !tr.dataset.search.replace(/\s/g, '').includes(s)));
+  }
+  $('#us', box).addEventListener('input', filter);
+  $('#ust', box).addEventListener('change', () => load().catch(fail));
+  box.addEventListener('change', async (ev) => {
+    if (!ev.target.matches('[data-status]')) return;
+    const id = ev.target.closest('tr').dataset.id;
+    try {
+      await q(sb.from('product_units').update({ status: ev.target.value }).eq('id', id));
+      toast('Status atualizado.');
+    } catch (e) { fail(e); load().catch(fail); }
+  });
+  await load();
+}
+
+async function tabMovements(box) {
+  const rows = await q(sb.from('v_stock_movements').select('*').order('created_at', { ascending: false }).limit(500));
+  box.innerHTML = `<div class="card table-wrap">${rows.length ? `<table>
+    <thead><tr><th>Data</th><th>Produto</th><th>IMEI</th><th>Tipo</th><th class="num">Qtd</th><th class="num">Custo un.</th><th>Venda</th><th>Por</th><th>Obs.</th></tr></thead>
+    <tbody>${rows.map((m) => `<tr>
+      <td>${fmtDateTime(m.created_at)}</td><td>${esc(m.product_name)}</td><td>${esc(m.imei || '—')}</td><td>${esc(MOV_TYPE[m.type] || m.type)}</td>
+      <td class="num ${signClass(m.quantity)}">${m.quantity > 0 ? '+' : ''}${m.quantity}</td><td class="num">${m.unit_cost != null ? brl(m.unit_cost) : '—'}</td>
+      <td>${m.sale_number ? '#' + m.sale_number : '—'}</td><td>${esc(m.actor_name || '—')}</td><td class="muted">${esc(m.notes || '')}</td>
+    </tr>`).join('')}</tbody></table>` : '<p class="muted">Nenhuma movimentação.</p>'}</div>`;
+}
+
+// ---------------------------------------------------------------------
+// Despesas
+// ---------------------------------------------------------------------
+async function viewExpenses(el) {
+  let editing = null;
+  el.innerHTML = `
+    <h1>Despesas</h1>
+    <div class="card">
+      <form class="form" id="xf">
+        <label class="wide">Descrição<input name="description" required></label>
+        <label>Categoria<input name="category" value="geral" list="xcats"></label>
+        <datalist id="xcats"><option>aluguel</option><option>frete</option><option>marketing</option><option>impostos</option><option>salários</option><option>embalagem</option><option>geral</option></datalist>
+        <label>Valor<input name="amount" inputmode="decimal" required></label>
+        <label>Data<input type="date" name="spent_at" value="${isoDate(new Date())}" required></label>
+        <label>Forma de pagamento<select name="payment_method"><option value="">—</option>${options(PAYMENT, '')}</select></label>
+        <label>Responsável<select name="responsible_id">${ownerOptions(state.me?.user_id)}</select></label>
+        <label class="wide">Observações<input name="notes"></label>
+        <div class="wide row"><button class="primary" type="submit" id="xsave">Registrar despesa</button><button type="button" id="xcancel" hidden>Cancelar edição</button></div>
+      </form>
+    </div>
+    <div class="toolbar">${filtersHtml()}</div>
+    <div class="card table-wrap" id="xl"></div>`;
+  const form = $('#xf', el);
+  bindFilters(el, () => load().catch(fail));
+
+  function resetForm() {
+    editing = null;
+    form.reset();
+    form.spent_at.value = isoDate(new Date());
+    form.responsible_id.value = state.me?.user_id || '';
+    $('#xsave', el).textContent = 'Registrar despesa';
+    $('#xcancel', el).hidden = true;
+  }
+
+  async function load() {
+    const [from, to] = periodRange();
+    let query = sb.from('expenses').select('*').gte('spent_at', isoDate(from)).lt('spent_at', isoDate(to)).order('spent_at', { ascending: false }).order('created_at', { ascending: false });
+    if (filters.seller) query = query.eq('responsible_id', filters.seller);
+    const rows = await q(query);
+    const total = rows.filter((r) => !r.canceled).reduce((a, r) => a + Number(r.amount), 0);
+    $('#xl', el).innerHTML = rows.length ? `<table>
+      <thead><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th>Responsável</th><th class="num">Valor</th><th>Registro</th><th></th></tr></thead>
+      <tbody>${rows.map((x) => `<tr data-id="${x.id}" class="${x.canceled ? 'muted' : ''}">
+        <td>${fmtDate(x.spent_at)}</td><td>${esc(x.description)}${x.notes ? `<br><span class="muted">${esc(x.notes)}</span>` : ''}</td><td>${esc(x.category)}</td>
+        <td>${esc(ownerName(x.responsible_id))}</td><td class="num">${brl(x.amount)}</td>
+        <td class="muted" style="font-size:12px">por ${esc(ownerName(x.created_by))}${x.updated_at !== x.created_at ? `<br>editado por ${esc(ownerName(x.updated_by))}` : ''}</td>
+        <td class="row">${x.canceled ? '<span class="chip bad">cancelada</span>' : '<button class="small" data-edit>Editar</button><button class="small danger" data-cancel>Cancelar</button>'}</td>
+      </tr>`).join('')}</tbody>
+      <tfoot><tr><th colspan="4">Total</th><th class="num">${brl(total)}</th><th colspan="2"></th></tr></tfoot></table>` : '<p class="muted">Nenhuma despesa no período.</p>';
+    el._rows = rows;
+  }
+
+  form.addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const f = formData(form);
+    const row = { description: f.description.trim(), category: f.category || 'geral', amount: toNum(f.amount), spent_at: f.spent_at,
+      payment_method: f.payment_method || null, responsible_id: f.responsible_id, notes: f.notes || null };
+    try {
+      if (editing) await q(sb.from('expenses').update(row).eq('id', editing));
+      else await q(sb.from('expenses').insert(row));
+      toast(editing ? 'Despesa atualizada.' : 'Despesa registrada.');
+      resetForm();
+      await load();
+    } catch (e) { fail(e); }
+  });
+  $('#xcancel', el).addEventListener('click', resetForm);
+
+  el.addEventListener('click', async (ev) => {
+    const tr = ev.target.closest('tr[data-id]');
+    if (!tr) return;
+    const x = el._rows.find((r) => r.id === tr.dataset.id);
+    if (ev.target.matches('[data-edit]')) {
+      editing = x.id;
+      for (const k of ['description', 'category', 'amount', 'spent_at', 'payment_method', 'responsible_id', 'notes']) form[k].value = x[k] ?? '';
+      $('#xsave', el).textContent = 'Salvar alterações';
+      $('#xcancel', el).hidden = false;
+      form.scrollIntoView({ behavior: 'smooth' });
+    } else if (ev.target.matches('[data-cancel]')) {
+      if (!confirm('Cancelar esta despesa? Ela deixa de contar no lucro, mas continua no histórico.')) return;
+      try { await q(sb.from('expenses').update({ canceled: true }).eq('id', x.id)); toast('Despesa cancelada.'); await load(); } catch (e) { fail(e); }
+    }
+  });
+
+  await load();
+  return { refresh: load };
+}
+
+// ---------------------------------------------------------------------
+// Clientes
+// ---------------------------------------------------------------------
+async function viewCustomers(el) {
+  const rows = await q(sb.from('customers').select('*').order('name').limit(2000));
+  el.innerHTML = `
+    <div class="row"><h1>Clientes</h1><span class="spacer"></span><button class="primary" id="nc">+ Novo cliente</button></div>
+    <div class="toolbar"><label>Buscar<input id="cs" placeholder="Nome, telefone, CPF…"></label></div>
+    <div class="card table-wrap">${rows.length ? `<table>
+      <thead><tr><th>Nome</th><th>Telefone</th><th>CPF</th><th>E-mail</th><th>Cadastro</th></tr></thead>
+      <tbody>${rows.map((c) => `<tr class="clickable" data-id="${c.id}" data-search="${esc([c.name, c.phone, c.cpf, c.email].join(' ').toLowerCase())}">
+        <td>${esc(c.name)}</td><td>${esc(c.phone || '—')}</td><td>${esc(c.cpf || '—')}</td><td>${esc(c.email || '—')}</td>
+        <td class="muted">${fmtDate(c.created_at)} · ${esc(ownerName(c.created_by))}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">Os clientes são criados automaticamente nas vendas com telefone.</p>'}</div>`;
+  $('#cs', el).addEventListener('input', (ev) => {
+    const s = ev.target.value.toLowerCase();
+    $$('tr[data-search]', el).forEach((tr) => (tr.hidden = !tr.dataset.search.includes(s)));
+  });
+  const open = (c) => {
+    const isNew = !c;
+    c = c || {};
+    const d = dialog(`
+      <div class="row"><h2 style="margin:0">${isNew ? 'Novo cliente' : esc(c.name)}</h2><span class="spacer"></span><button data-close>Fechar</button></div>
+      <form class="form" id="cf">
+        <label class="wide">Nome<input name="name" required value="${esc(c.name || '')}"></label>
+        <label>Telefone (só números)<input name="phone" value="${esc(c.phone || '')}"></label>
+        <label>CPF<input name="cpf" value="${esc(c.cpf || '')}"></label>
+        <label>E-mail<input name="email" type="email" value="${esc(c.email || '')}"></label>
+        <label class="wide">Observações<input name="notes" value="${esc(c.notes || '')}"></label>
+        <div class="wide"><button class="primary" type="submit">Salvar</button></div>
+      </form>`);
+    $('#cf', d).addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const f = formData(ev.target);
+      const row = { name: f.name.trim(), phone: f.phone.replace(/\D/g, '') || null, cpf: f.cpf || null, email: f.email || null, notes: f.notes || null };
+      try {
+        if (isNew) await q(sb.from('customers').insert(row));
+        else await q(sb.from('customers').update(row).eq('id', c.id));
+        toast('Cliente salvo.');
+        d.close();
+        route();
+      } catch (e) { fail(e.code === '23505' ? new Error('Já existe um cliente com esse telefone.') : e); }
+    });
+  };
+  $('#nc', el).addEventListener('click', () => open(null));
+  el.addEventListener('click', (ev) => {
+    const tr = ev.target.closest('tr[data-id]');
+    if (tr) open(rows.find((r) => r.id === tr.dataset.id));
+  });
+  return null;
+}
+
+// ---------------------------------------------------------------------
+// Auditoria
+// ---------------------------------------------------------------------
+async function viewAudit(el) {
+  const TABLES = { '': 'Tudo', sales: 'Vendas', sale_items: 'Itens de venda', products: 'Produtos', product_units: 'IMEIs', stock_movements: 'Movimentações', expenses: 'Despesas', customers: 'Clientes' };
+  let table = '';
+  el.innerHTML = `
+    <h1>Auditoria</h1>
+    <p class="muted">Registro automático de quem fez cada operação. Não pode ser editado nem apagado.</p>
+    <div class="toolbar">${filtersHtml()}<label>Área<select id="at">${options(TABLES, '')}</select></label></div>
+    <div class="card table-wrap" id="al"></div>`;
+  bindFilters(el, () => load().catch(fail));
+  $('#at', el).addEventListener('change', (ev) => { table = ev.target.value; load().catch(fail); });
+
+  let rows = [];
+  async function load() {
+    const [from, to] = periodRange();
+    let query = sb.from('v_audit_log').select('*').gte('happened_at', from.toISOString()).lt('happened_at', to.toISOString()).order('happened_at', { ascending: false }).limit(1000);
+    if (filters.seller) query = query.eq('actor_id', filters.seller);
+    if (table) query = query.eq('table_name', table);
+    rows = await q(query);
+    $('#al', el).innerHTML = rows.length ? `<table>
+      <thead><tr><th>Quando</th><th>Quem</th><th>Operação</th><th>Detalhe</th><th>Campos alterados</th></tr></thead>
+      <tbody>${rows.map((a) => `<tr class="clickable" data-id="${a.id}">
+        <td>${fmtDateTime(a.happened_at)}</td><td><b>${esc(a.actor_name || 'Sistema')}</b></td><td>${esc(opLabel(a.operation))}</td>
+        <td class="muted">${esc(auditDetail(a))}</td><td class="muted">${esc((a.changed_fields || []).join(', '))}</td></tr>`).join('')}</tbody></table>`
+      : '<p class="muted">Nenhum registro no período.</p>';
+  }
+  el.addEventListener('click', (ev) => {
+    const tr = ev.target.closest('tr[data-id]');
+    if (!tr) return;
+    const a = rows.find((r) => String(r.id) === tr.dataset.id);
+    dialog(`<div class="row"><h2 style="margin:0">${esc(opLabel(a.operation))}</h2><span class="spacer"></span><button data-close>Fechar</button></div>
+      <p>${fmtDateTime(a.happened_at)} — <b>${esc(a.actor_name || 'Sistema')}</b></p>
+      <div class="grid two"><div><h2>Antes</h2><pre style="white-space:pre-wrap;font-size:12px">${esc(JSON.stringify(a.old_data, null, 2) || '—')}</pre></div>
+      <div><h2>Depois</h2><pre style="white-space:pre-wrap;font-size:12px">${esc(JSON.stringify(a.new_data, null, 2) || '—')}</pre></div></div>`);
+  });
+  await load();
+  return { refresh: load };
+}
+
+function auditDetail(a) {
+  const r = a.new_data || a.old_data || {};
+  switch (a.table_name) {
+    case 'sales': return `Venda #${r.number}`;
+    case 'sale_items': return `Item: ${r.quantity}× ${brl(r.unit_price)}`;
+    case 'products': return r.name;
+    case 'product_units': return `IMEI ${r.imei}`;
+    case 'stock_movements': return `${r.quantity > 0 ? '+' : ''}${r.quantity} ${r.notes ? '· ' + r.notes : ''}`;
+    case 'expenses': return `${r.description} · ${brl(r.amount)}`;
+    case 'customers': return r.name;
+    default: return '';
+  }
+}
+
+// ---------------------------------------------------------------------
+// Início
+// ---------------------------------------------------------------------
+window.addEventListener('hashchange', () => { if (state.me) route(); });
+
+sb.auth.onAuthStateChange((event, session) => {
+  state.session = session;
+  if (event === 'SIGNED_OUT') location.replace(location.pathname);
+  if (event === 'PASSWORD_RECOVERY') { state.needPassword = true; setTimeout(renderSetPassword, 0); }
+});
+
+(async () => {
+  if (SUPABASE_URL.includes('SEU-PROJETO') || SUPABASE_ANON_KEY.startsWith('COLE-AQUI')) {
+    $('#app').innerHTML = '<div class="login"><div class="card"><h1>Configuração pendente</h1><p>Preencha <code>config.js</code> com a URL e a chave do seu projeto Supabase.</p></div></div>';
+    return;
+  }
+  const { data } = await sb.auth.getSession();
+  state.session = data.session;
+  afterAuth();
+})();
