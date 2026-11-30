@@ -1,6 +1,9 @@
 // RK Imports — plataforma de gestão (front-end estático, sem build)
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/+esm';
+import { Chart, registerables } from 'https://cdn.jsdelivr.net/npm/chart.js@4.4.1/+esm';
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+
+Chart.register(...registerables);
 
 // Links de convite/recuperação chegam com #...type=invite|recovery.
 // Captura antes do supabase-js limpar a URL, para pedir a definição de senha.
@@ -161,17 +164,28 @@ function bindFilters(root, onChange) {
 // ---------------------------------------------------------------------
 function renderLogin(msg = '') {
   $('#app').innerHTML = `
-    <div class="login">
-      <div class="card">
-        <h1>RK Imports</h1>
-        <p class="muted">Acesso restrito aos proprietários.</p>
-        <form id="login-form">
-          <label>E-mail<input type="email" name="email" required autocomplete="username"></label>
-          <label>Senha<input type="password" name="password" required autocomplete="current-password"></label>
-          <button class="primary" type="submit">Entrar</button>
-          <button type="button" id="forgot">Esqueci minha senha</button>
-          <p class="neg">${esc(msg)}</p>
-        </form>
+    <div class="login-shell">
+      <aside class="login-art">
+        <div class="row"><span class="logo-mark">RK</span><div><div class="brand-name">RK Imports</div><div class="brand-sub">Gestão</div></div></div>
+        <div>
+          <p class="eyebrow">Plataforma de gestão</p>
+          <div class="big">Vendas, estoque e metas<br><span>em tempo real.</span></div>
+        </div>
+        <p class="tag">iPhones, smartphones e acessórios. Controle por IMEI, auditoria de cada operação e o desempenho da loja num só lugar.</p>
+      </aside>
+      <div class="login">
+        <div class="card reveal">
+          <p class="eyebrow">Acesso restrito</p>
+          <h1>Entrar</h1>
+          <p class="muted" style="margin:6px 0 0">Área exclusiva dos proprietários.</p>
+          <form id="login-form">
+            <label>E-mail<input type="email" name="email" required autocomplete="username" placeholder="voce@exemplo.com"></label>
+            <label>Senha<input type="password" name="password" required autocomplete="current-password" placeholder="••••••••"></label>
+            <button class="primary" type="submit">Entrar</button>
+            <button type="button" id="forgot">Esqueci minha senha</button>
+            ${msg ? `<p class="neg" style="margin:0">${esc(msg)}</p>` : ''}
+          </form>
+        </div>
       </div>
     </div>`;
   $('#login-form').addEventListener('submit', async (ev) => {
@@ -194,8 +208,9 @@ function renderLogin(msg = '') {
 
 function renderSetPassword() {
   $('#app').innerHTML = `
-    <div class="login">
-      <div class="card">
+    <div class="login" style="min-height:100vh">
+      <div class="card reveal">
+        <p class="eyebrow">Primeiro acesso</p>
         <h1>Defina sua senha</h1>
         <p class="muted">${esc(state.session?.user?.email || '')}</p>
         <form id="pw-form">
@@ -219,7 +234,8 @@ function renderSetPassword() {
 
 function renderNotAuthorized() {
   $('#app').innerHTML = `
-    <div class="login"><div class="card">
+    <div class="login" style="min-height:100vh"><div class="card reveal">
+      <p class="eyebrow">Acesso negado</p>
       <h1>Acesso não autorizado</h1>
       <p>O usuário <b>${esc(state.session.user.email)}</b> não é um dos proprietários da RK Imports.</p>
       <button id="out">Sair</button>
@@ -235,6 +251,7 @@ async function afterAuth() {
     if (!isOwner) return renderNotAuthorized();
     state.owners = await q(sb.from('owners').select('user_id, display_name, email').order('created_at'));
     state.me = state.owners.find((o) => o.user_id === state.session.user.id);
+    setupChartDefaults();
     renderShell();
     subscribeRealtime();
     if (!location.hash.startsWith('#/')) location.hash = '#/dashboard';
@@ -257,16 +274,43 @@ const ROUTES = {
   auditoria: ['Auditoria', viewAudit],
 };
 
+// Ícones (traço fino, estilo Lucide) — inline para não depender de rede.
+const ICON_PATHS = {
+  dashboard: '<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>',
+  'nova-venda': '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
+  vendas: '<path d="M4 3h16v18l-3-2-3 2-2-2-2 2-3-2-3 2z"/><path d="M8 8h8M8 12h8M8 16h5"/>',
+  estoque: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
+  despesas: '<rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M16 15h2"/>',
+  clientes: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6.5 6.5 0 0 0-4-6"/>',
+  auditoria: '<path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
+  logout: '<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l5-5-5-5M15 12H4"/>',
+  revenue: '<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>',
+  profit: '<path d="M12 2v20M17 6.5C17 4.6 14.8 3.5 12 3.5S7 4.6 7 6.5 9.2 9.4 12 10s5 1.6 5 3.5-2.2 3-5 3-5-1.1-5-3"/>',
+  net: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  count: '<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><path d="M3 6h18M16 10a4 4 0 0 1-8 0"/>',
+  ticket: '<path d="M3 9a3 3 0 0 0 0 6v3a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3a3 3 0 0 0 0-6V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2z"/><path d="M13 5v2M13 11v2M13 17v2"/>',
+  expense: '<path d="M3 7l6 6 4-4 8 8"/><path d="M15 17h6v-6"/>',
+  phone: '<rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/>',
+  value: '<path d="M12 3 3 8l9 5 9-5z"/><path d="m3 13 9 5 9-5"/>',
+};
+const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON_PATHS[name] || ''}</svg>`;
+const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((p) => p[0]).join('').toUpperCase();
+
 function renderShell() {
+  const name = state.me?.display_name || '';
   $('#app').innerHTML = `
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+      <defs><linearGradient id="rk-ring-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#ffffff"/><stop offset="100%" stop-color="#8b9099"/></linearGradient></defs>
+    </svg>
     <div class="layout">
       <nav class="side">
-        <div class="brand">RK Imports</div>
-        ${Object.entries(ROUTES).map(([k, [label]]) => `<a href="#/${k}" data-route="${k}">${label}</a>`).join('')}
+        <div class="brand"><span class="logo-mark">RK</span><div class="brand-text"><div class="brand-name">RK Imports</div><div class="brand-sub">Gestão</div></div></div>
+        <div class="nav-label">Menu</div>
+        ${Object.entries(ROUTES).map(([k, [label]]) => `<a href="#/${k}" data-route="${k}" title="${label}">${icon(k)}<span>${label}</span></a>`).join('')}
         <div class="who">
-          Logado como <b>${esc(state.me?.display_name)}</b><br>
-          <span class="muted">${esc(state.session.user.email)}</span><br>
-          <button class="small" id="logout" style="margin-top:8px">Sair</button>
+          <span class="avatar">${esc(initials(name))}</span>
+          <div class="who-text"><div class="who-name">${esc(name)}</div><div class="who-mail">${esc(state.session.user.email)}</div></div>
+          <button class="logout" id="logout" title="Sair" aria-label="Sair">${icon('logout')}</button>
         </div>
       </nav>
       <main id="view"></main>
@@ -282,6 +326,7 @@ async function route() {
   const main = $('#view');
   if (!main) return;
   const seq = ++routeSeq;
+  try { state.view?.destroy?.(); } catch { /* ignora */ } // libera gráficos da tela anterior
   const fresh = main.cloneNode(false); // remove listeners da tela anterior
   main.replaceWith(fresh);
   fresh.innerHTML = '<p class="loading">Carregando…</p>';
@@ -310,17 +355,90 @@ function subscribeRealtime() {
 // ---------------------------------------------------------------------
 // Dashboard
 // ---------------------------------------------------------------------
+// Paleta dos gráficos (preto/branco/cinza da RK Imports)
+const CH = {
+  white: '#f4f5f7', gray: '#8b9099', dark: '#4a4f57', grid: 'rgba(255,255,255,.06)',
+  owners: ['#f4f5f7', '#7b808a', '#4a4f57'],
+};
+function setupChartDefaults() {
+  Chart.defaults.color = '#8b9099';
+  Chart.defaults.font.family = "'Inter', system-ui, sans-serif";
+  Chart.defaults.font.size = 12;
+  Chart.defaults.borderColor = CH.grid;
+  Object.assign(Chart.defaults.plugins.tooltip, {
+    backgroundColor: 'rgba(14,15,18,.96)', borderColor: 'rgba(255,255,255,.14)', borderWidth: 1,
+    titleColor: '#fff', bodyColor: '#d4d6db', padding: 12, cornerRadius: 10, boxPadding: 5,
+    titleFont: { weight: '600' }, usePointStyle: true,
+  });
+  Chart.defaults.plugins.legend.labels.usePointStyle = true;
+  Chart.defaults.plugins.legend.labels.boxWidth = 7;
+  Chart.defaults.plugins.legend.labels.boxHeight = 7;
+  Chart.defaults.plugins.legend.labels.pointStyleWidth = 9;
+  Chart.defaults.animation.duration = 900;
+  Chart.defaults.animation.easing = 'easeOutQuart';
+}
+const fillGradient = (alphaTop) => (ctx) => {
+  const { chart } = ctx;
+  const { ctx: c, chartArea } = chart;
+  if (!chartArea) return 'transparent';
+  const g = c.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
+  g.addColorStop(0, `rgba(255,255,255,${alphaTop})`);
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  return g;
+};
+const brlShort = (v) => {
+  const n = Number(v) || 0;
+  if (Math.abs(n) >= 1e6) return `R$ ${(n / 1e6).toFixed(1).replace('.', ',')} mi`;
+  if (Math.abs(n) >= 1e3) return `R$ ${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1).replace('.', ',')} mil`;
+  return `R$ ${n.toFixed(0)}`;
+};
+
 async function viewDashboard(el) {
   const showWelcome = !storageGet(WELCOME_KEY);
+  const firstName = state.me?.display_name || '';
+  const today = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
   el.innerHTML = `
     ${showWelcome ? `<div class="welcome" id="welcome" role="status">
-      <p>${esc(WELCOME_TEXT)}</p>
+      <div class="w-body">
+        <p class="w-date">${esc(today)}</p>
+        <p class="w-text">${welcomeHtml(firstName)}</p>
+      </div>
       <button class="close" id="welcome-close" aria-label="Fechar mensagem" title="Fechar">×</button>
     </div>` : ''}
-    <div class="row"><h1>Dashboard</h1><span class="spacer"></span><span class="chip ok" title="Atualiza sozinho quando qualquer sócio registra algo">● ao vivo</span></div>
-    <section class="goals" id="goals"></section>
-    <div class="toolbar" id="dash-filters">${filtersHtml()}</div>
-    <div id="dash"><p class="loading">Carregando…</p></div>`;
+    <header class="page-head">
+      <div><p class="eyebrow">Visão geral</p><h1>Dashboard</h1></div>
+      <span class="spacer"></span>
+      <span class="live" title="Atualiza sozinho quando qualquer sócio registra algo"><i></i>ao vivo</span>
+    </header>
+    <section class="goals reveal" id="goals"></section>
+    <div class="toolbar glass" id="dash-filters">${filtersHtml()}</div>
+    <div class="grid kpis" id="kpis"></div>
+    <div class="grid charts-main">
+      <div class="card reveal">
+        <div class="card-head"><h2>Faturamento × lucro</h2><span class="muted" id="range-label"></span><span class="spacer"></span>
+          <div class="segmented" id="day-metric"><button data-m="money" class="active">Valores</button><button data-m="count">Nº de vendas</button></div></div>
+        <div class="chart-box tall"><canvas id="ch-days" aria-label="Gráfico de faturamento e lucro por dia"></canvas><div class="chart-empty" id="days-empty" hidden>Sem vendas no período</div></div>
+      </div>
+      <div class="card reveal">
+        <div class="card-head"><h2>Participação por sócio</h2></div>
+        <div class="chart-box short"><canvas id="ch-owners" aria-label="Gráfico de participação de cada sócio"></canvas><div class="donut-center" id="donut-center"></div></div>
+        <div class="legend" id="owners-legend"></div>
+      </div>
+    </div>
+    <div class="grid two">
+      <div class="card reveal">
+        <div class="card-head"><h2>Produtos mais vendidos</h2><span class="muted">por unidades</span></div>
+        <div class="chart-box"><canvas id="ch-top" aria-label="Gráfico de produtos mais vendidos"></canvas><div class="chart-empty" id="top-empty" hidden>Nenhuma venda no período</div></div>
+      </div>
+      <div class="card reveal">
+        <div class="card-head"><h2>Estoque baixo</h2><span class="muted">abaixo do mínimo</span></div>
+        <div id="low"></div>
+      </div>
+    </div>
+    <div class="card reveal">
+      <div class="card-head"><h2>Desempenho por proprietário</h2></div>
+      <div class="table-wrap" id="owners-table"></div>
+    </div>`;
   $('#welcome-close', el)?.addEventListener('click', () => {
     storageSet(WELCOME_KEY, '1');
     $('#welcome', el).remove();
@@ -328,82 +446,228 @@ async function viewDashboard(el) {
   bindFilters($('#dash-filters', el), () => load().catch(fail));
   const goals = mountGoals($('#goals', el));
 
+  // KPIs: estrutura fixa; só os números animam a cada atualização.
+  const KPI_DEFS = [
+    ['revenue', 'Faturamento', 'revenue', brl, true],
+    ['gross_profit', 'Lucro bruto', 'profit', brl],
+    ['net_profit', 'Lucro líquido estimado', 'net', brl],
+    ['sales_count', 'Quantidade de vendas', 'count', (v) => num(Math.round(v))],
+    ['avg_ticket', 'Ticket médio', 'ticket', brl],
+    ['expenses', 'Despesas', 'expense', brl],
+    ['stock_units', 'Estoque (unidades)', 'phone', (v) => num(Math.round(v))],
+    ['stock_value', 'Estoque (valor de custo)', 'value', brl],
+  ];
+  $('#kpis', el).innerHTML = KPI_DEFS.map(([k, label, ic, , feature], i) => `
+    <div class="kpi reveal ${feature ? 'feature' : ''}" style="animation-delay:${i * 40}ms" data-kpi="${k}">
+      <div class="kpi-top"><span class="label">${esc(label)}</span><span class="ico">${icon(ic)}</span></div>
+      <div class="value" data-v="0">—</div><div class="sub" data-sub>&nbsp;</div>
+    </div>`).join('');
+
+  const charts = {};
+  let dayMetric = 'money';
+  let last = null;
+  $('#day-metric', el).addEventListener('click', (ev) => {
+    const b = ev.target.closest('button[data-m]');
+    if (!b) return;
+    dayMetric = b.dataset.m;
+    $$('#day-metric button', el).forEach((x) => x.classList.toggle('active', x === b));
+    if (last) drawDays(last);
+  });
+
+  function upsertChart(id, config) {
+    const existing = charts[id];
+    if (existing && existing.config.type === config.type) {
+      existing.data.labels = config.data.labels;
+      config.data.datasets.forEach((ds, i) => {
+        if (existing.data.datasets[i]) Object.assign(existing.data.datasets[i], ds);
+        else existing.data.datasets.push(ds);
+      });
+      existing.data.datasets.length = config.data.datasets.length;
+      existing.options = config.options;
+      existing.update();
+      return existing;
+    }
+    existing?.destroy();
+    charts[id] = new Chart($(`#${id}`, el), config);
+    return charts[id];
+  }
+
+  // Série diária contínua (inclui dias sem venda) no período selecionado.
+  function dailySeries(d, from, to) {
+    const map = new Map(d.by_day.map((x) => [String(x.day).slice(0, 10), x]));
+    const out = [];
+    for (let cur = new Date(from); cur < to && out.length < 400; cur.setDate(cur.getDate() + 1)) {
+      const key = isoDate(cur);
+      const x = map.get(key);
+      out.push({ key, label: cur.toLocaleDateString('pt-BR', { day: '2-digit', month: 'short' }).replace('.', ''),
+        revenue: Number(x?.revenue || 0), profit: Number(x?.gross_profit || 0), count: Number(x?.sales_count || 0) });
+    }
+    return out;
+  }
+
+  function drawDays({ d, from, to }) {
+    const s = dailySeries(d, from, to);
+    $('#days-empty', el).hidden = d.by_day.length > 0;
+    const money = dayMetric === 'money';
+    upsertChart('ch-days', {
+      type: 'line',
+      data: {
+        labels: s.map((x) => x.label),
+        datasets: money ? [
+          { label: 'Faturamento', data: s.map((x) => x.revenue), borderColor: CH.white, backgroundColor: fillGradient(0.22), fill: true,
+            tension: 0.35, cubicInterpolationMode: 'monotone', borderWidth: 2, pointRadius: 0, pointHoverRadius: 5, pointBackgroundColor: CH.white, pointHoverBorderColor: '#000', pointHoverBorderWidth: 2 },
+          { label: 'Lucro bruto', data: s.map((x) => x.profit), borderColor: CH.gray, backgroundColor: 'transparent', fill: false,
+            tension: 0.35, cubicInterpolationMode: 'monotone', borderWidth: 1.6, borderDash: [5, 4], pointRadius: 0, pointHoverRadius: 4, pointBackgroundColor: CH.gray },
+        ] : [
+          { label: 'Vendas', data: s.map((x) => x.count), borderColor: CH.white, backgroundColor: fillGradient(0.22), fill: true,
+            tension: 0.35, cubicInterpolationMode: 'monotone', borderWidth: 2, pointRadius: 0, pointHoverRadius: 5, pointBackgroundColor: CH.white, stepped: false },
+        ],
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false,
+        interaction: { mode: 'index', intersect: false },
+        plugins: {
+          legend: { position: 'top', align: 'end' },
+          tooltip: { callbacks: { label: (c) => ` ${c.dataset.label}: ${money ? brl(c.parsed.y) : `${c.parsed.y} venda(s)`}` } },
+        },
+        scales: {
+          x: { grid: { display: false }, ticks: { maxTicksLimit: innerWidth < 600 ? 4 : 8, maxRotation: 0, autoSkipPadding: 16 } },
+          y: { beginAtZero: true, border: { display: false }, ticks: { maxTicksLimit: 5, precision: 0, callback: (v) => (money ? brlShort(v) : v) } },
+        },
+      },
+    });
+  }
+
+  function drawOwners(d) {
+    const owners = d.by_owner;
+    const total = owners.reduce((a, o) => a + Number(o.revenue), 0);
+    const hasData = total > 0;
+    upsertChart('ch-owners', {
+      type: 'doughnut',
+      data: {
+        labels: hasData ? owners.map((o) => o.display_name) : ['Sem vendas'],
+        datasets: [{
+          data: hasData ? owners.map((o) => Number(o.revenue)) : [1],
+          backgroundColor: hasData ? owners.map((_, i) => CH.owners[i % CH.owners.length]) : ['rgba(255,255,255,.06)'],
+          borderColor: '#0b0c0f', borderWidth: 3, hoverOffset: 8, spacing: hasData ? 2 : 0,
+        }],
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false, cutout: '74%',
+        plugins: {
+          legend: { display: false },
+          tooltip: { enabled: hasData, callbacks: { label: (c) => ` ${brl(c.parsed)} · ${pct(c.parsed, total)}` } },
+        },
+      },
+    });
+    $('#donut-center', el).innerHTML = `<div class="v">${esc(brlShort(total))}</div><div class="l">faturamento</div>`;
+    $('#owners-legend', el).innerHTML = owners.map((o, i) => `
+      <div class="legend-row"><i style="background:${CH.owners[i % CH.owners.length]}"></i>
+        <span>${esc(o.display_name)} <span class="muted">· ${num(o.sales_count)} venda(s)</span></span>
+        <b>${brl(o.revenue)}</b><span class="pct">${hasData ? pct(o.revenue, total) : '—'}</span></div>`).join('');
+  }
+
+  function drawTop(d) {
+    const top = d.top_products.slice(0, 8);
+    $('#top-empty', el).hidden = top.length > 0;
+    upsertChart('ch-top', {
+      type: 'bar',
+      data: {
+        labels: top.map((p) => (p.name.length > 26 ? p.name.slice(0, 25) + '…' : p.name)),
+        datasets: [{
+          label: 'Unidades', data: top.map((p) => Number(p.qty)),
+          backgroundColor: top.map((_, i) => `rgba(244,245,247,${Math.max(0.25, 0.95 - i * 0.1)})`),
+          hoverBackgroundColor: '#ffffff', borderRadius: 6, borderSkipped: false, barThickness: 16,
+        }],
+      },
+      options: {
+        indexAxis: 'y', responsive: true, maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: { callbacks: {
+            title: (c) => top[c[0].dataIndex]?.name,
+            label: (c) => { const p = top[c.dataIndex]; return [` ${num(p.qty)} unidade(s)`, ` Faturamento: ${brl(p.revenue)}`, ` Lucro: ${brl(p.profit)}`]; },
+          } },
+        },
+        scales: {
+          x: { beginAtZero: true, border: { display: false }, ticks: { precision: 0, maxTicksLimit: 5 } },
+          y: { grid: { display: false }, border: { display: false }, ticks: { color: '#c9ccd2' } },
+        },
+      },
+    });
+  }
+
   async function load() {
     const [from, to] = periodRange();
     const d = await q(sb.rpc('dashboard_summary', { p_from: from.toISOString(), p_to: to.toISOString(), p_seller: filters.seller || null }));
     const st = d.stock || {};
+    last = { d, from, to };
+
+    const values = {
+      revenue: d.revenue, gross_profit: d.gross_profit, net_profit: d.net_profit, sales_count: d.sales_count,
+      avg_ticket: d.avg_ticket, expenses: d.expenses, stock_units: st.units, stock_value: st.cost_value,
+    };
+    const subs = {
+      revenue: `${num(d.sales_count)} venda(s) no período`,
+      gross_profit: `margem ${pct(d.gross_profit, d.revenue)}`,
+      net_profit: 'bruto − taxas − despesas',
+      sales_count: filters.seller ? ownerName(filters.seller) : 'todos os proprietários',
+      avg_ticket: 'por venda',
+      expenses: `taxas de cartão: ${brl(d.fees)}`,
+      stock_units: `${num(st.smartphones)} smartphones · ${num(st.accessories)} acessórios`,
+      stock_value: `venda estimada: ${brl(st.price_value)}`,
+    };
+    for (const [k, , , fmt] of KPI_DEFS) {
+      const card = $(`[data-kpi="${k}"]`, el);
+      const v = $('.value', card);
+      animateNumber(v, Number(values[k] || 0), fmt);
+      v.className = 'value ' + (k === 'gross_profit' || k === 'net_profit' ? signClass(values[k]) : '');
+      $('[data-sub]', card).textContent = subs[k];
+    }
+    const lastDay = new Date(to); lastDay.setDate(lastDay.getDate() - 1);
+    $('#range-label', el).textContent = `${from.toLocaleDateString('pt-BR')} – ${lastDay.toLocaleDateString('pt-BR')}`;
+
+    drawDays(last);
+    drawOwners(d);
+    drawTop(d);
+
+    $('#low', el).innerHTML = st.low?.length ? `<table><thead><tr><th>Produto</th><th class="num">Disponível</th><th class="num">Mínimo</th></tr></thead><tbody>
+      ${st.low.map((l) => `<tr><td>${esc(l.name)}</td><td class="num neg">${num(l.available)}</td><td class="num">${num(l.min_stock)}</td></tr>`).join('')}
+      </tbody></table>` : '<p class="muted" style="margin:0">Nenhum produto abaixo do mínimo.</p>';
+
     const maxOwner = Math.max(1, ...d.by_owner.map((o) => Number(o.revenue)));
-    const maxTop = Math.max(1, ...d.top_products.map((p) => Number(p.qty)));
-    const maxDay = Math.max(1, ...d.by_day.map((x) => Number(x.revenue)));
-
-    $('#dash', el).innerHTML = `
-      <div class="grid kpis">
-        ${kpi('Faturamento', brl(d.revenue), `${num(d.sales_count)} venda(s)`)}
-        ${kpi('Lucro bruto', brl(d.gross_profit), `margem ${pct(d.gross_profit, d.revenue)}`, signClass(d.gross_profit))}
-        ${kpi('Lucro líquido estimado', brl(d.net_profit), 'bruto − taxas − despesas', signClass(d.net_profit))}
-        ${kpi('Quantidade de vendas', num(d.sales_count))}
-        ${kpi('Ticket médio', brl(d.avg_ticket))}
-        ${kpi('Despesas', brl(d.expenses), `taxas: ${brl(d.fees)}`)}
-        ${kpi('Estoque (unidades)', num(st.units), `${num(st.smartphones)} smartphones · ${num(st.accessories)} acessórios`)}
-        ${kpi('Estoque (valor de custo)', brl(st.cost_value), `venda estimada: ${brl(st.price_value)}`)}
-      </div>
-
-      <div class="card">
-        <h2>Desempenho por proprietário</h2>
-        <div class="table-wrap"><table>
-          <thead><tr><th>Proprietário</th><th class="num">Vendas</th><th class="num">Faturamento</th><th class="num">Ticket médio</th>
-            <th class="num">Lucro bruto</th><th class="num">Taxas</th><th class="num">Despesas</th><th class="num">Lucro líquido</th><th style="width:25%"></th></tr></thead>
-          <tbody>${d.by_owner.map((o) => {
-            const net = Number(o.gross_profit) - Number(o.fees) - Number(o.expenses);
-            return `<tr>
-              <td><b>${esc(o.display_name)}</b></td>
-              <td class="num">${num(o.sales_count)}</td>
-              <td class="num">${brl(o.revenue)}</td>
-              <td class="num">${o.sales_count ? brl(o.revenue / o.sales_count) : '—'}</td>
-              <td class="num">${brl(o.gross_profit)}</td>
-              <td class="num">${brl(o.fees)}</td>
-              <td class="num">${brl(o.expenses)}</td>
-              <td class="num ${signClass(net)}">${brl(net)}</td>
-              <td><div class="bars"><div class="track"><div class="fill" style="width:${(Number(o.revenue) / maxOwner) * 100}%"></div></div></div></td>
-            </tr>`;
-          }).join('')}</tbody>
-        </table></div>
-      </div>
-
-      <div class="grid two">
-        <div class="card">
-          <h2>Produtos mais vendidos</h2>
-          ${d.top_products.length ? `<div class="bars">${d.top_products.map((p) => `
-            <div class="bar-row" title="${esc(p.name)} — ${brl(p.revenue)} · lucro ${brl(p.profit)}">
-              <span class="name">${esc(p.name)}</span>
-              <div class="track"><div class="fill alt" style="width:${(Number(p.qty) / maxTop) * 100}%"></div></div>
-              <span class="num">${num(p.qty)} un · ${brl(p.revenue)}</span>
-            </div>`).join('')}</div>` : '<p class="muted">Nenhuma venda no período.</p>'}
-        </div>
-        <div class="card">
-          <h2>Faturamento por dia</h2>
-          ${d.by_day.length ? `<div class="cols">${d.by_day.map((x) => `<div class="col" style="height:${(Number(x.revenue) / maxDay) * 100}%" title="${fmtDate(x.day)}: ${brl(x.revenue)} (${x.sales_count} venda(s))"></div>`).join('')}</div>
-            <div class="row muted" style="font-size:12px;margin-top:4px"><span>${fmtDate(d.by_day[0].day)}</span><span class="spacer"></span><span>${fmtDate(d.by_day[d.by_day.length - 1].day)}</span></div>`
-            : '<p class="muted">Sem vendas no período.</p>'}
-        </div>
-      </div>
-
-      <div class="card">
-        <h2>Estoque baixo</h2>
-        ${st.low?.length ? `<table><thead><tr><th>Produto</th><th class="num">Disponível</th><th class="num">Mínimo</th></tr></thead><tbody>
-          ${st.low.map((l) => `<tr><td>${esc(l.name)}</td><td class="num neg">${num(l.available)}</td><td class="num">${num(l.min_stock)}</td></tr>`).join('')}
-        </tbody></table>` : '<p class="muted">Nenhum produto abaixo do mínimo.</p>'}
-      </div>`;
+    $('#owners-table', el).innerHTML = `<table>
+      <thead><tr><th>Proprietário</th><th class="num">Vendas</th><th class="num">Faturamento</th><th class="num">Ticket médio</th>
+        <th class="num">Lucro bruto</th><th class="num">Taxas</th><th class="num">Despesas</th><th class="num">Lucro líquido</th><th style="width:20%"></th></tr></thead>
+      <tbody>${d.by_owner.map((o) => {
+        const net = Number(o.gross_profit) - Number(o.fees) - Number(o.expenses);
+        return `<tr>
+          <td><div class="row" style="flex-wrap:nowrap"><span class="avatar" style="width:28px;height:28px;font-size:11px">${esc(initials(o.display_name))}</span><b>${esc(o.display_name)}</b></div></td>
+          <td class="num">${num(o.sales_count)}</td>
+          <td class="num">${brl(o.revenue)}</td>
+          <td class="num">${o.sales_count ? brl(o.revenue / o.sales_count) : '—'}</td>
+          <td class="num">${brl(o.gross_profit)}</td>
+          <td class="num">${brl(o.fees)}</td>
+          <td class="num">${brl(o.expenses)}</td>
+          <td class="num ${signClass(net)}">${brl(net)}</td>
+          <td><div class="bars"><div class="track"><div class="fill" style="width:${(Number(o.revenue) / maxOwner) * 100}%"></div></div></div></td>
+        </tr>`;
+      }).join('')}</tbody></table>`;
   }
 
   await Promise.all([load(), goals.load()]);
-  return { refresh: () => Promise.all([load(), goals.load()]) };
+  return {
+    refresh: () => Promise.all([load(), goals.load()]),
+    destroy: () => Object.values(charts).forEach((c) => c.destroy()),
+  };
 }
 
 // ---------------------------------------------------------------------
 // Boas-vindas
 // ---------------------------------------------------------------------
-const WELCOME_TEXT = 'Olá, Calan! Seja bem-vindo para mais um dia de trabalho. Que seja um dia de muitas vendas!';
+// Saudação personalizada com o nome do proprietário logado.
+const welcomeHtml = (name) =>
+  `Olá, <b>${esc(name || 'bem-vindo')}</b>! Seja bem-vindo para mais um dia de trabalho. Que seja um dia de muitas vendas!`;
 const WELCOME_KEY = 'rk_welcome_dismissed';
 // sessionStorage: some ao fechar, volta no próximo login.
 function storageGet(k) { try { return sessionStorage.getItem(k); } catch { return null; } }
@@ -421,6 +685,8 @@ const monthLabel = (key) => {
   return s.charAt(0).toUpperCase() + s.slice(1); // "Novembro de 2026"
 };
 let goalMonth = monthKey();
+const RING_R = 38;
+const RING_C = +(2 * Math.PI * RING_R).toFixed(2); // circunferência do anel de progresso
 
 // Anima um número do valor anterior até o novo (contagem suave).
 function animateNumber(node, to, format) {
@@ -442,7 +708,7 @@ function animateNumber(node, to, format) {
 function mountGoals(box) {
   box.innerHTML = `
     <div class="goals-head">
-      <h2>Metas do Mês</h2><span class="month-label" id="g-label"></span>
+      <div><p class="eyebrow" style="margin-bottom:4px">Objetivos</p><h2>Metas do Mês <span class="month-label" id="g-label"></span></h2></div>
       <span class="spacer"></span>
       <input type="month" id="g-month" value="${goalMonth}" aria-label="Mês e ano das metas">
       <button id="g-history" type="button">Histórico</button>
@@ -456,9 +722,18 @@ function mountGoals(box) {
   // Estrutura fixa dos cards (os números animam sem recriar o HTML).
   for (const [id, label] of [['g-sales', 'Meta de vendas'], ['g-revenue', 'Meta de faturamento']]) {
     $(`#${id}`, box).innerHTML = `
-      <div class="goal-top"><span class="goal-label">${label}</span><span class="goal-pct" data-pct>—</span></div>
-      <div class="goal-main"><span class="goal-value" data-value>0</span><span class="goal-of" data-of></span></div>
-      <div class="goal-bar" data-bar><div class="goal-seg"></div><div class="goal-seg"></div></div>
+      <div class="goal-top"><span class="goal-label">${label}</span><span class="goal-status" data-status>—</span></div>
+      <div class="goal-body">
+        <div class="ring">
+          <svg viewBox="0 0 88 88"><circle class="ring-bg" cx="44" cy="44" r="${RING_R}"/>
+            <circle class="ring-fg" data-ring cx="44" cy="44" r="${RING_R}" stroke-dasharray="${RING_C}" stroke-dashoffset="${RING_C}"/></svg>
+          <span class="ring-pct" data-pct>—</span>
+        </div>
+        <div class="goal-figures">
+          <span class="goal-value" data-value>0</span><span class="goal-of" data-of></span>
+          <div class="goal-bar" data-bar><div class="goal-seg"></div><div class="goal-seg"></div></div>
+        </div>
+      </div>
       <div class="goal-foot"><span data-rest></span><span class="goal-legend" data-legend></span></div>`;
   }
 
@@ -486,7 +761,9 @@ function mountGoals(box) {
     animateNumber($('[data-value]', card), Number(achieved), (v) => bigFmt(v));
     const pctEl = $('[data-pct]', card);
     if (has) animateNumber(pctEl, pct, (v) => `${v.toFixed(v > 0 && v < 10 ? 1 : 0).replace('.', ',')}%`);
-    else { pctEl.textContent = 'sem meta'; pctEl.dataset.v = 0; }
+    else { pctEl.textContent = '—'; pctEl.dataset.v = 0; }
+    $('[data-ring]', card).style.strokeDashoffset = String(RING_C * (1 - Math.min(100, pct) / 100));
+    $('[data-status]', card).textContent = !has ? 'sem meta' : done ? 'meta batida' : 'em andamento';
     $('[data-of]', card).textContent = has ? `de ${fmt(target)}` : unit.noGoal;
 
     // Barra segmentada por proprietário (cada sócio contribui com sua parte).
@@ -510,7 +787,7 @@ function mountGoals(box) {
       rest.innerHTML = `Realizado no mês. <b>Defina uma meta</b> para acompanhar.`;
     } else if (done) {
       const over = achieved - target;
-      rest.innerHTML = `<span class="goal-badge">Meta batida</span>${over > 0 ? ` &nbsp;<b>+${esc(fmt(over))}</b> acima` : ''}`;
+      rest.innerHTML = over > 0 ? `<b>+${esc(fmt(over))}</b> acima da meta` : 'Meta atingida exatamente';
     } else {
       const left = target - achieved;
       let extra = '';
@@ -646,10 +923,6 @@ async function goalHistoryDialog(onPick) {
     d.close();
     onPick(tr.dataset.key);
   });
-}
-
-function kpi(label, value, sub = '', cls = '') {
-  return `<div class="kpi"><div class="label">${esc(label)}</div><div class="value ${cls}">${value}</div>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div>`;
 }
 
 // ---------------------------------------------------------------------
